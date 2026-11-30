@@ -15,6 +15,7 @@ export async function GET({ url, cookies, locals }) {
 	try {
 		result = await exchangeSpotifyCode(locals.user, saved!.own, url.searchParams.get('code') ?? '', `${url.origin}/auth/spotify/callback`);
 	} catch (e) {
+		if (!(e instanceof SpotifyError)) console.error('spotify sign-in:', e);
 		back(home, e instanceof SpotifyError ? e.message : 'Could not reach Spotify. Try again.');
 	}
 	const { spotifyId, displayName, link } = result!;
