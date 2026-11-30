@@ -3,6 +3,11 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    # The app only calls public APIs. Without this, Docker's embedded DNS forwards to the host's resolvers,
+    # and a host that lists Tailscale's 100.100.100.100 with Tailscale DNS turned off can't resolve them.
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     volumes:
       - ./data:/data
     # Only reachable from this machine; Tailscale and Cloudflare Tunnel put HTTPS in front.
