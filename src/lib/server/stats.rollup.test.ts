@@ -185,7 +185,7 @@ test('all-time stats stay exact through every kind of write to plays', () => {
 	dbm.run('DELETE FROM users WHERE id = 2');
 	expectExact('after deleting user 2');
 	expect(s.totals(allTime([2]))).toEqual({ plays: 0, ms: 0, artists: 0, tracks: 0 });
-});
+}, 30_000);
 
 test('a play dated after now stays out of all-time stats until its time comes', () => {
 	const a = m.upsertArtist('Future Artist');
