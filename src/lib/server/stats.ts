@@ -279,12 +279,9 @@ export function yearDays(s: Scope, year: number) {
 /**
  * Query for the songs or artists these people first played in the scope, as rows of (`id`, `first` play): played in it and never
  * before `since`. A banned play neither shows up nor counts as earlier. `filter` is extra SQL on `plays p`, applied to both sides.
- * It walks the scope's plays and then checks each id for an earlier play in the (user_id, col, played_at) index, so it costs what
- * the scope holds instead of a pass over every play. Left alone, the planner walks artists through the whole covering
- * plays_user_artist index instead, so artists name the time index.
  */
 function firstPlayed(col: 'track_id' | 'artist_id', s: Scope, filter = '', ...params: unknown[]) {
-	const sql = `SELECT c.id, c.first FROM (SELECT p.${col} id, MIN(p.played_at) first FROM plays p ${col === 'artist_id' ? 'INDEXED BY plays_user_time' : ''}
+	const sql = `SELECT c.id, c.first FROM (SELECT p.${col} id, MIN(p.played_at) first FROM plays p ${!filter && s.since > 0 ? 'INDEXED BY plays_user_time' : ''}
 			WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? ${filter} GROUP BY p.${col}) c
 		WHERE NOT EXISTS (SELECT 1 FROM plays p WHERE ${users(s.ids)} AND p.${col} = c.id AND p.played_at < ? ${filter})`;
 	return { sql, params: [s.since, s.until, ...params, s.since, ...params] };
@@ -399,7 +396,6 @@ export function streaks(ids: number[], tz: string, nowTs: number) {
  * with their plays so far. `filter` is extra SQL on `plays p` with `?` placeholders taking `params`.
  */
 export function firstHeard(s: Scope, limit = 50, offset = 0, filter = '', ...params: unknown[]) {
-	// Pick the page from the scope's discoveries, then count all plays of just those songs. Songs first played in the same second go by id.
 	const fresh = firstPlayed('track_id', s, filter, ...params);
 	return all(
 		`SELECT t.id, t.name, a.name artist, a.id artist_id, ${IMG.track} image, t.spotify_id, x.plays, x.ms, x.first, x.last

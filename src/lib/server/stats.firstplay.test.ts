@@ -2,9 +2,7 @@ import { test, expect, beforeAll } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-// newArtists, newArtistsIn, firstHeard and firstHeardCount checked against a plain reading of "first played in the scope":
-// a song or artist counts when the earliest play these people didn't ban falls in [since, until).
+import { mulberry32 } from './mulberry32.js';
 
 let s: typeof import('./stats.js');
 let b: typeof import('./bans.js');
@@ -17,16 +15,6 @@ const bans = new Map<number, { track: Set<number>; album: Set<number>; artist: S
 const T0 = Date.parse('2024-01-01T00:00:00Z') / 1000;
 const HOUR = 3600;
 
-// mulberry32: the same data on every run.
-function rng(seed: number) {
-	return () => {
-		seed = (seed + 0x6d2b79f5) | 0;
-		let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
-}
-
 beforeAll(async () => {
 	process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'trackerr-'));
 	dbm = await import('./db.js');
@@ -34,7 +22,7 @@ beforeAll(async () => {
 	s = await import('./stats.js');
 	b = await import('./bans.js');
 	for (const id of [1, 2, 3]) dbm.run('INSERT INTO users (id, display_name, timezone, created_at) VALUES (?, ?, ?, 0)', id, `u${id}`, 'UTC');
-	const r = rng(7);
+	const r = mulberry32(7);
 	const pick = <T>(xs: T[]) => xs[Math.floor(r() * xs.length)];
 	const songs: { track: number; album: number | null; artist: number }[] = [];
 	for (let a = 0; a < 6; a++) {
@@ -42,7 +30,6 @@ beforeAll(async () => {
 		const album = a % 3 === 0 ? null : m.upsertAlbum(artist, `Album ${a}`);
 		for (let t = 0; t < 4; t++) songs.push({ track: m.upsertTrack(artist, album, `Song ${a}.${t}`).id, album, artist });
 	}
-	// Plays land on a coarse hourly grid with two ms values, so many share a second and many tie on plays and minutes.
 	for (let i = 0; i < 400; i++) {
 		const song = pick(songs);
 		const album = song.album !== null && r() < 0.2 ? null : song.album;
@@ -107,7 +94,6 @@ function expectedFirstHeard(sc: Scope, limit: number, offset: number, artist?: n
 }
 const pickRow = (r: Agg) => ({ id: r.id, plays: r.plays, ms: r.ms, first: r.first, last: r.last });
 
-// Every grid hour is a play time, so `since` and `until` often fall exactly on a play.
 const scopes = () => {
 	const out: Scope[] = [];
 	for (const ids of [[1], [2], [1, 2], [1, 2, 3], [3]])
