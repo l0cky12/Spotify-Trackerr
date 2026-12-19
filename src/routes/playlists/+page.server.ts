@@ -15,7 +15,7 @@ export const load: PageServerLoad = ({ locals }) => {
 	const years: number[] = [];
 	for (let y = span ? span.first.y : thisYear; y <= thisYear; y++) years.push(y);
 	const months = span
-		? playsPerMonth([u.id], u.timezone, span.first, span.last, true)
+		? playsPerMonth([u.id], u.timezone, span.first, span.last, 'exists')
 				.filter((m) => m.plays)
 				.map((m) => ({ id: periodId(m.y, m.m), label: m.label }))
 		: [];

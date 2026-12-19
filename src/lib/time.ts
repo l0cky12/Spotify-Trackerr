@@ -26,6 +26,8 @@ export function offsetAt(tz: string, ts: number) {
 	return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - Math.floor(ts);
 }
 
+const dayStart = (ts: number) => ts - (((ts % 86400) + 86400) % 86400);
+
 function offsets(tz: string) {
 	const cache = new Map<number, number>();
 	const off = (h: number) => {
@@ -33,59 +35,66 @@ function offsets(tz: string) {
 		if (o === undefined) cache.set(h, (o = offsetAt(tz, h * 3600)));
 		return o;
 	};
-	return (ts: number) => {
+	const at = (ts: number) => {
 		const h = Math.floor(ts / 3600);
 		// Same offset at both ends of the UTC day means no DST change inside it: one lookup covers 24 hours.
 		const day = h - (((h % 24) + 24) % 24);
 		return off(day) === off(day + 24) ? off(day) : off(h);
 	};
+	const sameThrough = (from: number, to: number) => {
+		const o = at(from);
+		for (let day = dayStart(from); day <= to + 86400; day += 86400) if (at(day) !== o) return false;
+		return true;
+	};
+	return { at, sameThrough };
 }
+type Offsets = ReturnType<typeof offsets>;
 
 /** Returns fn(ts) -> Date whose UTC getters read as local wall-clock time in `tz`. */
 export function localizer(tz: string) {
-	const off = offsets(tz);
-	return (ts: number) => new Date((ts + off(ts)) * 1000);
+	const { at } = offsets(tz);
+	return (ts: number) => new Date((ts + at(ts)) * 1000);
 }
 
-// Every offset is within 15 hours of UTC, so the wall clock passes a given local time within 30 hours of it.
-const WINDOW = 30 * 3600;
+const MAX_UTC_OFFSET_SINCE_1900 = 15 * 3600;
+const WINDOW = 2 * MAX_UTC_OFFSET_SINCE_1900;
 
-/**
- * The UTC [i, from, to) stretches whose local time, as localizer(tz) reads it, falls in [bounds[i], bounds[i + 1]).
- * More than one per i where the clock falls back across a bound.
- */
-export function utcRanges(tz: string, bounds: number[]): [number, number, number][] {
-	const off = offsets(tz);
-	// The UTC times at which "the wall clock reads `local` or later" switches on or off: off before the first, on after the last.
-	const switches = (local: number) => {
-		const first = Math.floor((local - WINDOW) / 3600) * 3600;
-		const o = off(first);
-		// The offset off() uses changes only at UTC day starts, and only where it differs from the next day start's.
-		let steady = true;
-		for (let day = first - (((first % 86400) + 86400) % 86400); day <= local + WINDOW + 86400; day += 86400) if (off(day) !== o) steady = false;
-		if (steady) return [local - o];
-		const out: number[] = [];
-		let on = false;
-		for (let s = first; s <= local + WINDOW; s += 3600) {
-			const from = Math.max(s, local - off(s));
-			if (from >= s + 3600) {
-				if (on) out.push(s);
-				on = false;
-			} else {
-				if (on && from > s) out.push(s);
-				if (!on || from > s) out.push(from);
-				on = true;
-			}
+function localCrossings(offset: Offsets, local: number) {
+	const first = Math.floor((local - WINDOW) / 3600) * 3600;
+	const last = local + WINDOW;
+	if (offset.sameThrough(first, last)) return [local - offset.at(first)];
+	const out: number[] = [];
+	let on = false;
+	for (let s = first; s <= last; s += 3600) {
+		const from = Math.max(s, local - offset.at(s));
+		if (from >= s + 3600) {
+			if (on) out.push(s);
+			on = false;
+		} else {
+			if (on && from > s) out.push(s);
+			if (!on || from > s) out.push(from);
+			on = true;
 		}
-		return out;
-	};
-	const rows: [number, number, number][] = [];
-	let prev = switches(bounds[0]);
-	for (let i = 0; i + 1 < bounds.length; i++) {
-		const next = switches(bounds[i + 1]);
-		// Reading `bounds[i]` or later, but not yet `bounds[i + 1]`: the stretches between the merged switch times.
-		const t = [...prev, ...next].sort((a, b) => a - b);
-		for (let k = 0; k < t.length; k += 2) if (t[k] < t[k + 1]) rows.push([i, t[k], t[k + 1]]);
+	}
+	return out;
+}
+
+function stretchesBetween(startCrossings: number[], endCrossings: number[]) {
+	const t = [...startCrossings, ...endCrossings].sort((a, b) => a - b);
+	const out: [from: number, to: number][] = [];
+	for (let k = 0; k < t.length; k += 2) if (t[k] < t[k + 1]) out.push([t[k], t[k + 1]]);
+	return out;
+}
+
+type UtcRange = [stretch: number, from: number, to: number];
+
+export function utcRanges(tz: string, localBounds: number[]): UtcRange[] {
+	const offset = offsets(tz);
+	const rows: UtcRange[] = [];
+	let prev = localCrossings(offset, localBounds[0]);
+	for (let i = 0; i + 1 < localBounds.length; i++) {
+		const next = localCrossings(offset, localBounds[i + 1]);
+		for (const [from, to] of stretchesBetween(prev, next)) rows.push([i, from, to]);
 		prev = next;
 	}
 	return rows;

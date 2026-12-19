@@ -40,14 +40,14 @@ test('a fixed time unit shows every figure in that unit', () => {
 test('utcRanges covers exactly the moments whose local time falls in each stretch', () => {
 	const days = (iso: string, n: number) => Array.from({ length: n }, (_, i) => Date.parse(iso) / 1000 + i * 86400);
 	const months = (y: number) => Array.from({ length: 13 }, (_, i) => Date.UTC(y, i, 1) / 1000);
+	const daysSplitByHourSampledOffset = days('2019-09-19', 6);
 	const cases: [string, number[]][] = [
 		['America/New_York', days('2026-03-05', 7)],
 		['America/New_York', days('2026-10-29', 7)],
 		['America/Santiago', months(2026)],
 		['Asia/Kathmandu', months(2026)],
 		['Australia/Lord_Howe', days('2026-04-02', 7)],
-		// The wall clock falls back across midnight here, so a local day is two UTC stretches.
-		['Asia/Tehran', days('2019-09-19', 6)],
+		['Asia/Tehran', daysSplitByHourSampledOffset],
 		['America/St_Johns', days('2009-10-30', 5)]
 	];
 	let split = 0;

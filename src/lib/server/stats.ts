@@ -62,11 +62,12 @@ export function lastPlay(ids: number[]) {
 	return (get(`SELECT MAX(played_at) t FROM plays p WHERE ${users(ids)}`)?.t as number | null) ?? null;
 }
 
-/** Plays in each local stretch [bounds[i], bounds[i + 1]) in `tz`; with `any`, 1 or 0 instead of a count. */
-function playsIn(ids: number[], tz: string, bounds: number[], any = false) {
-	const n: number[] = new Array(Math.max(bounds.length - 1, 0)).fill(0);
-	const sql = `SELECT r.value ->> 0 i, ${any ? 'EXISTS (SELECT 1' : '(SELECT COUNT(*)'} FROM plays p WHERE ${users(ids)} AND p.played_at >= r.value ->> 1 AND p.played_at < r.value ->> 2) n FROM json_each(?) r`;
-	for (const r of all(sql, JSON.stringify(utcRanges(tz, bounds)))) n[r.i] += r.n;
+export type Tally = 'count' | 'exists';
+
+function playsIn(ids: number[], tz: string, localBounds: number[], tally: Tally) {
+	const n: number[] = new Array(Math.max(localBounds.length - 1, 0)).fill(0);
+	const sql = `SELECT r.value ->> 0 i, ${tally === 'exists' ? 'EXISTS (SELECT 1' : '(SELECT COUNT(*)'} FROM plays p WHERE ${users(ids)} AND p.played_at >= r.value ->> 1 AND p.played_at < r.value ->> 2) n FROM json_each(?) r`;
+	for (const r of all(sql, JSON.stringify(utcRanges(tz, localBounds)))) n[r.i] += r.n;
 	return n;
 }
 
@@ -236,7 +237,6 @@ export function monthly(ids: number[], col: 'track_id' | 'album_id' | 'artist_id
 export type YM = { y: number; m: number };
 const ym = (d: Date): YM => ({ y: d.getUTCFullYear(), m: d.getUTCMonth() });
 
-/** The local months of these people's first and last plays, or null when they have none. */
 export function monthSpan(ids: number[], tz: string) {
 	const first = firstPlay(ids);
 	if (first === null) return null;
@@ -244,11 +244,10 @@ export function monthSpan(ids: number[], tz: string) {
 	return { first: ym(loc(first)), last: ym(loc(lastPlay(ids)!)) };
 }
 
-/** Plays in every local month from `from` through `to`; with `any`, 1 or 0 instead of a count. */
-export function playsPerMonth(ids: number[], tz: string, from: YM, to: YM, any = false): Month[] {
+export function playsPerMonth(ids: number[], tz: string, from: YM, to: YM, tally: Tally = 'count'): Month[] {
 	const count = Math.max((to.y - from.y) * 12 + to.m - from.m + 1, 0);
 	const bounds = Array.from({ length: count + 1 }, (_, i) => Date.UTC(from.y, from.m + i, 1) / 1000);
-	const plays = playsIn(ids, tz, bounds, any);
+	const plays = playsIn(ids, tz, bounds, tally);
 	return bounds.slice(0, count).map((b, i) => {
 		const { y, m } = ym(new Date(b * 1000));
 		return { y, m, label: `${monthName(m)} ${y}`, plays: plays[i] };
@@ -413,7 +412,7 @@ export function streaks(ids: number[], tz: string, nowTs: number) {
 		// A day either side: where the clock falls back, a later play can read as the day before the first's.
 		const d0 = localDay(loc, first) - 1;
 		const bounds = Array.from({ length: localDay(loc, lastPlay(ids)!) - d0 + 3 }, (_, i) => (d0 + i) * 86400);
-		playsIn(ids, tz, bounds, true).forEach((n, i) => n && days.push(d0 + i));
+		playsIn(ids, tz, bounds, 'exists').forEach((n, i) => n && days.push(d0 + i));
 	}
 	return streaksFromDays(days, localDay(loc, nowTs));
 }
