@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { timed } from './timing.js';
 
 export const DATA_DIR = process.env.DATA_DIR ?? './data';
 mkdirSync(join(DATA_DIR, 'uploads'), { recursive: true });
@@ -283,9 +284,9 @@ export const now = () => Math.floor(Date.now() / 1000);
 
 // Rows come straight from SQLite; typed loosely on purpose.
 export type Row = any;
-export const get = (sql: string, ...p: any[]) => db.prepare(sql).get(...p) as Row | undefined;
-export const all = (sql: string, ...p: any[]) => db.prepare(sql).all(...p) as Row[];
-export const run = (sql: string, ...p: any[]) => db.prepare(sql).run(...p);
+export const get = (sql: string, ...p: any[]) => timed('sql', sql, () => db.prepare(sql).get(...p)) as Row | undefined;
+export const all = (sql: string, ...p: any[]) => timed('sql', sql, () => db.prepare(sql).all(...p)) as Row[];
+export const run = (sql: string, ...p: any[]) => timed('sql', sql, () => db.prepare(sql).run(...p));
 
 export function tx<T>(fn: () => T): T {
 	db.exec('BEGIN');

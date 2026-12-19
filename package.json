@@ -13,6 +13,7 @@
 		"test": "vitest run",
 		"test:e2e": "playwright test",
 		"bench:discover": "BENCH=1 vitest run scripts/bench-discover.test.ts --reporter=verbose",
+		"bench:pages": "node scripts/bench-pages/run.mjs",
 		"screenshots": "node scripts/screenshots.mjs",
 		"start": "node server.js"
 	},
