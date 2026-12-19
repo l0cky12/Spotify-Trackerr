@@ -36,7 +36,8 @@ export const load: PageServerLoad = (event) => {
 		params.push(like, like, like);
 	}
 	const base = `FROM plays p JOIN tracks t ON t.id = p.track_id JOIN artists a ON a.id = p.artist_id LEFT JOIN albums al ON al.id = p.album_id WHERE ${where.join(' AND ')}`;
-	const total = get(`SELECT COUNT(*) n ${base}`, ...params)!.n as number;
+	// track_id and artist_id are NOT NULL foreign keys, so the inner joins drop no play and the count skips them unless the search needs the names.
+	const total = get(`SELECT COUNT(*) n ${search ? base : `FROM plays p WHERE ${where.join(' AND ')}`}`, ...params)!.n as number;
 
 	// Paging walks back in time: `before` is a raw timestamp cursor, `date` jumps to the end of a local day.
 	let before = Number(q.get('before')) || null;
