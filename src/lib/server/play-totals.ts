@@ -18,8 +18,13 @@ CREATE TABLE play_totals (
 );
 CREATE UNIQUE INDEX play_totals_key ON play_totals (user_id, track_id, IFNULL(album_id, -1), artist_id);`;
 
-/** Matches the play_totals row (or, inside a subquery on plays, the plays) of play `r`. */
+/** Matches the play_totals row of play `r`, through play_totals_key. */
 const group = (r: 'NEW' | 'OLD') => `user_id = ${r}.user_id AND track_id = ${r}.track_id AND IFNULL(album_id, -1) = IFNULL(${r}.album_id, -1) AND artist_id = ${r}.artist_id`;
+/**
+ * Matches the plays grouped with play `r`. The + keeps SQLite on plays_user_track, which ends in played_at and so
+ * finds a MIN or MAX in one step; left to itself it picks plays_user_artist and walks every play of a big artist.
+ */
+const samePlays = (r: 'NEW' | 'OLD') => `user_id = ${r}.user_id AND track_id = ${r}.track_id AND +album_id IS ${r}.album_id AND +artist_id = ${r}.artist_id`;
 
 const add = (r: 'NEW' | 'OLD') => `INSERT INTO play_totals VALUES (${r}.user_id, ${r}.track_id, ${r}.album_id, ${r}.artist_id, 1, ${r}.ms_played, ${r}.played_at, ${r}.played_at)
 		ON CONFLICT (user_id, track_id, IFNULL(album_id, -1), artist_id)
@@ -28,8 +33,8 @@ const add = (r: 'NEW' | 'OLD') => `INSERT INTO play_totals VALUES (${r}.user_id,
 // Runs after plays changed, so a first or last play that went is looked up again among the plays still there.
 const remove = (r: 'NEW' | 'OLD') => `DELETE FROM play_totals WHERE ${group(r)} AND plays = 1;
 	UPDATE play_totals SET plays = plays - 1, ms = ms - ${r}.ms_played,
-		first = IIF(${r}.played_at > first, first, (SELECT MIN(played_at) FROM plays WHERE ${group(r)})),
-		last = IIF(${r}.played_at < last, last, (SELECT MAX(played_at) FROM plays WHERE ${group(r)}))
+		first = IIF(${r}.played_at > first, first, (SELECT MIN(played_at) FROM plays WHERE ${samePlays(r)})),
+		last = IIF(${r}.played_at < last, last, (SELECT MAX(played_at) FROM plays WHERE ${samePlays(r)}))
 		WHERE ${group(r)};`;
 
 // sqlite_master keeps this exact text, which is how ensurePlayTotals tells current triggers from missing or old ones.
