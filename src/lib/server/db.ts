@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { timed } from './timing.js';
+import { ensurePlayTotals } from './play-totals.js';
 
 export const DATA_DIR = process.env.DATA_DIR ?? './data';
 mkdirSync(join(DATA_DIR, 'uploads'), { recursive: true });
@@ -279,6 +280,8 @@ db.exec(`CREATE TRIGGER IF NOT EXISTS plays_fill_length AFTER UPDATE OF duration
 	BEGIN
 		UPDATE plays SET ms_played = NEW.duration_ms WHERE track_id = NEW.id AND ms_played = 0 AND source IN ('takeout', 'scrobble');
 	END`);
+// After every plays migration above: the plays rebuild drops play_totals' triggers along with the old table.
+ensurePlayTotals(db);
 
 export const now = () => Math.floor(Date.now() / 1000);
 

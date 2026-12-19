@@ -9,7 +9,27 @@ export const SORTS: Sort[] = ['plays', 'minutes', 'last', 'first'];
 export type Scope = { ids: number[]; since: number; until: number; rankBy: 'plays' | 'minutes'; tz: string; sort?: Sort };
 
 // ids are integers we resolved server-side, so inlining them is safe. Banned songs, albums and artists drop out here, so every stat skips them.
-const users = (ids: number[]) => `(p.user_id IN (${ids.map((n) => Math.trunc(n)).join(',') || 'NULL'})${notBanned(ids)})`;
+const idList = (ids: number[]) => ids.map((n) => Math.trunc(n)).join(',') || 'NULL';
+const users = (ids: number[]) => `(p.user_id IN (${idList(ids)})${notBanned(ids)})`;
+
+/**
+ * Where an aggregate reads plays from, as SQL pieces for a `plays p` query. A scope that holds every play of its
+ * people (all time, unless a play is dated after `until`) reads play_totals, which sums each person's plays per
+ * song, album and artist (see play-totals.ts) and is far smaller; any other scope reads plays. Both have user_id,
+ * track_id, album_id and artist_id under `p`, so users() and every `filter` (which may only use those) work on either.
+ * `when` takes since and until: on play_totals every row is inside them, so it keeps the same placeholders.
+ */
+function source(s: Scope) {
+	const ids = idList(s.ids);
+	const outside = get(
+		`SELECT EXISTS (SELECT 1 FROM plays WHERE user_id IN (${ids}) AND played_at < ?) OR EXISTS (SELECT 1 FROM plays WHERE user_id IN (${ids}) AND played_at >= ?) n`,
+		s.since,
+		s.until
+	)!.n;
+	return outside ? FROM_PLAYS : FROM_TOTALS;
+}
+const FROM_PLAYS = { from: 'plays p', when: 'p.played_at >= ? AND p.played_at < ?', plays: 'COUNT(*)', ms: 'SUM(p.ms_played)', first: 'MIN(p.played_at)', last: 'MAX(p.played_at)' };
+const FROM_TOTALS = { from: 'play_totals p', when: 'p.first >= ? AND p.last < ?', plays: 'SUM(p.plays)', ms: 'SUM(p.ms)', first: 'MIN(p.first)', last: 'MAX(p.last)' };
 const order = (rankBy: string) => (rankBy === 'minutes' ? 'ms DESC, plays DESC' : 'plays DESC, ms DESC');
 const ORDERS: Record<Sort, string> = { plays: 'plays DESC, ms DESC', minutes: 'ms DESC, plays DESC', last: 'last DESC, plays DESC', first: 'first DESC, plays DESC' };
 const sortOrder = (s: Scope) => ORDERS[s.sort ?? s.rankBy];
@@ -24,8 +44,9 @@ const IMG = {
 export function top(kind: Kind, s: Scope, limit = 10, offset = 0, filter = '', ...params: unknown[]) {
 	// Rank on plays alone, then join names and images for just the page of winners: joining every play first is several times slower.
 	const col = { track: 'track_id', album: 'album_id', artist: 'artist_id' }[kind];
-	const ranked = `SELECT p.${col} id, COUNT(*) plays, SUM(p.ms_played) ms, MIN(p.played_at) first, MAX(p.played_at) last FROM plays p
-		WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? AND p.${col} IS NOT NULL ${filter}
+	const src = source(s);
+	const ranked = `SELECT p.${col} id, ${src.plays} plays, ${src.ms} ms, ${src.first} first, ${src.last} last FROM ${src.from}
+		WHERE ${users(s.ids)} AND ${src.when} AND p.${col} IS NOT NULL ${filter}
 		GROUP BY p.${col} ORDER BY ${sortOrder(s)} LIMIT ? OFFSET ?`;
 	const sql = {
 		track: `SELECT t.id, t.name, a.name artist, a.id artist_id, ${IMG.track} image, x.plays, x.ms, x.first, x.last
@@ -41,13 +62,15 @@ export type TopRow = { id: number; name: string; artist: string | null; artist_i
 
 export function countDistinct(kind: Kind, s: Scope) {
 	const col = { track: 'track_id', album: 'album_id', artist: 'artist_id' }[kind];
-	return get(`SELECT COUNT(DISTINCT p.${col}) n FROM plays p WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ?`, s.since, s.until)!.n as number;
+	const src = source(s);
+	return get(`SELECT COUNT(DISTINCT p.${col}) n FROM ${src.from} WHERE ${users(s.ids)} AND ${src.when}`, s.since, s.until)!.n as number;
 }
 
 export function totals(s: Scope, filter = '', ...params: unknown[]) {
+	const src = source(s);
 	return get(
-		`SELECT COUNT(*) plays, COALESCE(SUM(ms_played), 0) ms, COUNT(DISTINCT artist_id) artists, COUNT(DISTINCT track_id) tracks
-		 FROM plays p WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? ${filter}`,
+		`SELECT COALESCE(${src.plays}, 0) plays, COALESCE(${src.ms}, 0) ms, COUNT(DISTINCT p.artist_id) artists, COUNT(DISTINCT p.track_id) tracks
+		 FROM ${src.from} WHERE ${users(s.ids)} AND ${src.when} ${filter}`,
 		s.since,
 		s.until,
 		...params
@@ -59,16 +82,17 @@ export function firstPlay(ids: number[]) {
 }
 
 export function genres(s: Scope, limit = 12) {
+	const src = source(s);
 	const rows = all(
 		`SELECT g.genre name, SUM(x.plays) plays, SUM(x.ms) ms
-		 FROM (SELECT p.artist_id, COUNT(*) plays, SUM(p.ms_played) ms FROM plays p WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? GROUP BY p.artist_id) x
+		 FROM (SELECT p.artist_id, ${src.plays} plays, ${src.ms} ms FROM ${src.from} WHERE ${users(s.ids)} AND ${src.when} GROUP BY p.artist_id) x
 		 JOIN artist_genres g ON g.artist_id = x.artist_id GROUP BY g.genre ORDER BY ${order(s.rankBy)} LIMIT ?`,
 		s.since,
 		s.until,
 		limit
 	);
 	const covered = get(
-		`SELECT COUNT(*) n FROM plays p WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ?
+		`SELECT COALESCE(${src.plays}, 0) n FROM ${src.from} WHERE ${users(s.ids)} AND ${src.when}
 		 AND EXISTS (SELECT 1 FROM artist_genres g WHERE g.artist_id = p.artist_id)`,
 		s.since,
 		s.until
@@ -81,9 +105,10 @@ export const inGenre = 'AND p.artist_id IN (SELECT artist_id FROM artist_genres 
 
 /** Plays per release year (from album release dates). */
 export function releaseYears(s: Scope) {
+	const src = source(s);
 	return all(
-		`SELECT al.release_year year, COUNT(*) plays FROM plays p JOIN albums al ON al.id = p.album_id
-		 WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? AND al.release_year IS NOT NULL GROUP BY al.release_year ORDER BY year`,
+		`SELECT al.release_year year, ${src.plays} plays FROM ${src.from} JOIN albums al ON al.id = p.album_id
+		 WHERE ${users(s.ids)} AND ${src.when} AND al.release_year IS NOT NULL GROUP BY al.release_year ORDER BY year`,
 		s.since,
 		s.until
 	) as { year: number; plays: number }[];
