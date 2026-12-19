@@ -47,7 +47,7 @@ db.close();
 const ROUTES = [
 	'/', '/?range=all',
 	'/top/track', '/top/track?range=all', '/top/artist?range=all', '/top/album?range=all', '/top/charts',
-	'/history', '/discover', '/people', '/playlists', '/shows', '/settings', '/reports', '/reports/pdf',
+	'/history', '/discover', '/people', '/playlists', '/shows', '/settings', '/reports', `/reports?period=${year}`, `/reports/pdf?period=${year}`,
 	`/wrapped/${year}`, `/artist/${artist}`, `/album/${album}`, `/track/${track}`,
 	...(genre ? [`/genre/${encodeURIComponent(genre)}`] : []),
 	`/api/now-playing?user=${user.id}`
@@ -77,7 +77,10 @@ const dataUrl = (route) => {
 	u.pathname = u.pathname.replace(/\/?$/, '/__data.json');
 	return u.href;
 };
-const isPage = (route) => !route.startsWith('/api/') && route !== '/reports/pdf';
+const isPdf = (route) => route.startsWith('/reports/pdf');
+const isPage = (route) => !route.startsWith('/api/') && !isPdf(route);
+// pdfkit stamps each file with the creation time and an ID derived from it, so drop both before hashing.
+const pdfHash = (body) => createHash('sha256').update(body.toString('latin1').replace(/\/CreationDate \(D:[^)]*\)/, '').replace(/\/ID \[<[0-9a-f]+> <[0-9a-f]+>\]/i, '')).digest('hex');
 
 async function hit(url) {
 	const t = performance.now();
@@ -99,7 +102,7 @@ if (MODE === 'golden') {
 		const r = await hit(isPage(route) ? dataUrl(route) : `${BASE}${route}`).catch((e) => {
 			throw new Error(`${route}: ${e.message}`);
 		});
-		out[route] = { status: r.status, body: route === '/reports/pdf' ? createHash('sha256').update(r.body).digest('hex') : r.body.toString('utf8') };
+		out[route] = { status: r.status, body: isPdf(route) ? pdfHash(r.body) : r.body.toString('utf8') };
 	}
 	await stop();
 	writeFileSync(OUT, JSON.stringify(out, null, 1));
