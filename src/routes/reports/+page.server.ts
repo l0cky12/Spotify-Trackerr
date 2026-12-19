@@ -1,7 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { viewOf } from '#lib/server/view.js';
-import { periodOf, playsPerMonth } from '#lib/server/stats.js';
+import { monthSpan, periodOf, playsPerMonth } from '#lib/server/stats.js';
 import { reportOf } from '#lib/server/report.js';
 import { shareOf, sharedPeriods, publishReport, unpublishReport } from '#lib/server/shares.js';
 import { localizer, periodId, type TimeUnit } from '#lib/time.js';
@@ -9,20 +9,23 @@ import { localizer, periodId, type TimeUnit } from '#lib/time.js';
 // Historical reports: any calendar month or year in the person's recorded history, with the change from the period before.
 export const load: PageServerLoad = (event) => {
 	const view = viewOf(event);
-	const months = playsPerMonth(view.ids, view.tz).months;
+	const span = monthSpan(view.ids, view.tz);
+	const monthsOf = (y: number, any = false) =>
+		span && span.first.y <= y && y <= span.last.y
+			? playsPerMonth(view.ids, view.tz, span.first.y === y ? span.first : { y, m: 0 }, span.last.y === y ? span.last : { y, m: 11 }, any)
+			: [];
 	const period = periodOf(view.tz, event.url.searchParams.get('period'));
 	if (!period) {
 		// Default to this year, or the latest year with plays when this one has none yet.
 		const thisYear = localizer(view.tz)(Date.now() / 1000).getUTCFullYear();
-		const latest = months.filter((m) => m.plays).at(-1)?.y;
-		const year = months.some((m) => m.y === thisYear && m.plays) || !latest ? thisYear : latest;
+		const year = !span || monthsOf(thisYear, true).some((m) => m.plays) ? thisYear : span.last.y;
 		redirect(307, `/reports?period=${periodId(year)}${view.readonly ? `&user=${event.url.searchParams.get('user')}` : ''}`);
 	}
 	return {
 		...reportOf(view, period),
 		view,
-		years: [...new Set(months.map((m) => m.y))],
-		months: months.filter((m) => m.y === period.y).map((m) => ({ ...m, id: periodId(m.y, m.m) })),
+		years: span ? Array.from({ length: span.last.y - span.first.y + 1 }, (_, i) => span.first.y + i) : [],
+		months: monthsOf(period.y).map((m) => ({ ...m, id: periodId(m.y, m.m) })),
 		// Only your own Report can be published; someone else's or everyone's stays on this server.
 		share: view.readonly ? null : shareOf(event.locals.user!.id, period.id),
 		shared: view.readonly ? [] : sharedPeriods(event.locals.user!.id),
