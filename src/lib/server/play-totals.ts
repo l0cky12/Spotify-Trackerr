@@ -1,11 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-const key = (prefix = '') => `${prefix}user_id, ${prefix}track_id, IFNULL(${prefix}album_id, -1), ${prefix}artist_id`;
+const key = (prefix = '') => `${prefix}user_id, ${prefix}artist_id, ${prefix}track_id, IFNULL(${prefix}album_id, '')`;
 const KEY = key();
-const sameKey = (r: 'NEW' | 'OLD') => `(${KEY}) = (${key(`${r}.`)})`;
+const SAME_AS_OLD = `(${KEY}) = (${key('OLD.')})`;
 
-const TABLE = `DROP TABLE IF EXISTS play_totals;
-CREATE TABLE play_totals (
+const TABLE = {
+	play_totals: `CREATE TABLE play_totals (
 	user_id INTEGER NOT NULL,
 	track_id INTEGER NOT NULL,
 	album_id INTEGER,
@@ -14,43 +14,54 @@ CREATE TABLE play_totals (
 	ms INTEGER NOT NULL,
 	first INTEGER NOT NULL,
 	last INTEGER NOT NULL
-);
-CREATE UNIQUE INDEX play_totals_key ON play_totals (${KEY});`;
+)`,
+	play_totals_key: `CREATE UNIQUE INDEX play_totals_key ON play_totals (${KEY})`
+};
 
-const add = (r: 'NEW' | 'OLD') => `INSERT INTO play_totals VALUES (${r}.user_id, ${r}.track_id, ${r}.album_id, ${r}.artist_id, 1, ${r}.ms_played, ${r}.played_at, ${r}.played_at)
+const ADD_NEW = `INSERT INTO play_totals VALUES (NEW.user_id, NEW.track_id, NEW.album_id, NEW.artist_id, 1, NEW.ms_played, NEW.played_at, NEW.played_at)
 		ON CONFLICT (${KEY})
 		DO UPDATE SET plays = plays + 1, ms = ms + excluded.ms, first = MIN(first, excluded.first), last = MAX(last, excluded.last);`;
 
-const removeGone = (r: 'NEW' | 'OLD') => `DELETE FROM play_totals WHERE ${sameKey(r)} AND plays = 1;
-	UPDATE play_totals SET plays = plays - 1, ms = ms - ${r}.ms_played,
-		first = IIF(${r}.played_at > first, first, (SELECT MIN(played_at) FROM plays INDEXED BY plays_user_track WHERE ${sameKey(r)})),
-		last = IIF(${r}.played_at < last, last, (SELECT MAX(played_at) FROM plays INDEXED BY plays_user_track WHERE ${sameKey(r)}))
-		WHERE ${sameKey(r)};`;
+const REMOVE_OLD = `DELETE FROM play_totals WHERE ${SAME_AS_OLD} AND plays = 1;
+	UPDATE play_totals SET plays = plays - 1, ms = ms - OLD.ms_played,
+		first = IIF(OLD.played_at > first, first, (SELECT MIN(played_at) FROM plays INDEXED BY plays_user_track WHERE ${SAME_AS_OLD})),
+		last = IIF(OLD.played_at < last, last, (SELECT MAX(played_at) FROM plays INDEXED BY plays_user_track WHERE ${SAME_AS_OLD}))
+		WHERE ${SAME_AS_OLD};`;
 
-// sqlite_master keeps this exact text, which is how ensurePlayTotals tells current triggers from missing or old ones.
 const TRIGGERS = {
 	play_totals_insert: `CREATE TRIGGER play_totals_insert AFTER INSERT ON plays BEGIN
-	${add('NEW')}
+	${ADD_NEW}
 END`,
 	play_totals_delete: `CREATE TRIGGER play_totals_delete AFTER DELETE ON plays BEGIN
-	${removeGone('OLD')}
+	${REMOVE_OLD}
 END`,
 	play_totals_update: `CREATE TRIGGER play_totals_update AFTER UPDATE OF user_id, track_id, album_id, artist_id, played_at, ms_played ON plays BEGIN
-	${removeGone('OLD')}
-	${add('NEW')}
+	${REMOVE_OLD}
+	${ADD_NEW}
 END`
 };
 
+// sqlite_master keeps this exact text, which is how ensurePlayTotals tells the current schema from a missing or old one.
+const SCHEMA = { ...TABLE, ...TRIGGERS };
+
+const REBUILD = [
+	...Object.keys(TRIGGERS).map((name) => `DROP TRIGGER IF EXISTS ${name}`),
+	'DROP TABLE IF EXISTS play_totals',
+	"UPDATE plays SET ms_played = ROUND(ms_played) WHERE typeof(ms_played) = 'real'",
+	"UPDATE tracks SET duration_ms = ROUND(duration_ms) WHERE typeof(duration_ms) = 'real'",
+	...Object.values(TABLE),
+	`INSERT INTO play_totals SELECT user_id, track_id, album_id, artist_id, COUNT(*), SUM(ms_played), MIN(played_at), MAX(played_at)
+		FROM plays GROUP BY ${KEY} ORDER BY ${KEY}`,
+	...Object.values(TRIGGERS)
+].join(';\n');
+
 export function ensurePlayTotals(db: DatabaseSync) {
-	const have = new Map((db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'plays'").all() as { name: string; sql: string }[]).map((t) => [t.name, t.sql]));
-	if (Object.entries(TRIGGERS).every(([name, sql]) => have.get(name) === sql)) return;
+	const have = db.prepare("SELECT name, sql FROM sqlite_master WHERE tbl_name IN ('plays', 'play_totals')").all() as { name: string; sql: string }[];
+	const current = new Map(have.map((x) => [x.name, x.sql]));
+	if (Object.entries(SCHEMA).every(([name, sql]) => current.get(name) === sql)) return;
 	db.exec('BEGIN');
 	try {
-		for (const name of Object.keys(TRIGGERS)) db.exec(`DROP TRIGGER IF EXISTS ${name}`);
-		db.exec(`${TABLE}
-			INSERT INTO play_totals SELECT user_id, track_id, album_id, artist_id, COUNT(*), SUM(ms_played), MIN(played_at), MAX(played_at)
-				FROM plays GROUP BY user_id, track_id, album_id, artist_id;`);
-		for (const sql of Object.values(TRIGGERS)) db.exec(sql);
+		db.exec(REBUILD);
 		db.exec('COMMIT');
 	} catch (e) {
 		if (db.isTransaction) db.exec('ROLLBACK');

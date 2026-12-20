@@ -13,7 +13,9 @@ const idList = (ids: number[]) => ids.map((n) => Math.trunc(n)).join(',') || 'NU
 const users = (ids: number[]) => `(p.user_id IN (${idList(ids)})${notBanned(ids)})`;
 
 const BUILT = Symbol();
-const filter = (sql: string, ...params: unknown[]) => ({ sql, params, [BUILT]: true });
+type KeyColumn = 'user_id' | 'track_id' | 'album_id' | 'artist_id';
+export type KeyFilter = { sql: `AND p.${KeyColumn} ${string}` | ''; params: unknown[]; [BUILT]: true };
+const filter = (sql: KeyFilter['sql'], ...params: unknown[]): KeyFilter => ({ sql, params, [BUILT]: true });
 const NONE = filter('');
 export const byArtist = (id: number) => filter('AND p.artist_id = ?', id);
 export const inGenre = (genre: string) => filter('AND p.artist_id IN (SELECT artist_id FROM artist_genres WHERE genre = ?)', genre);

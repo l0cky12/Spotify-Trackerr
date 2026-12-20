@@ -25,13 +25,12 @@ beforeAll(async () => {
 	s = await import('./stats.js');
 	p = await import('./plays.js');
 	b = await import('./bans.js');
-	for (const id of [1, 2, 3, 4]) dbm.run("INSERT INTO users (id, display_name, timezone, created_at) VALUES (?, 'u', 'UTC', 0)", id);
+	for (const id of [1, 2, 3, 4, 5, 6]) dbm.run("INSERT INTO users (id, display_name, timezone, created_at) VALUES (?, 'u', 'UTC', 0)", id);
 });
 
-const allTime = (ids: number[], sort?: 'plays' | 'minutes' | 'last' | 'first') => ({ ids, since: 0, until: dbm.now() + 1, rankBy: 'plays' as const, tz: 'UTC', sort });
+const allTime = (ids: number[], sort?: 'plays' | 'minutes' | 'last' | 'first', until = dbm.now() + 1) => ({ ids, since: 0, until, rankBy: 'plays' as const, tz: 'UTC', sort });
 
-function expected(ids: number[]) {
-	const until = dbm.now() + 1;
+function expected(ids: number[], until = dbm.now() + 1) {
 	const bans = dbm.all('SELECT user_id, kind, item_id FROM bans') as { user_id: number; kind: string; item_id: number }[];
 	const banned = (x: Play) =>
 		bans.some((n) => n.user_id === x.user_id && n.item_id === { track: x.track_id, album: x.album_id ?? 0, artist: x.artist_id }[n.kind as 'track']);
@@ -67,8 +66,8 @@ function expected(ids: number[]) {
 	};
 }
 
-function actual(ids: number[]) {
-	const sc = allTime(ids);
+function actual(ids: number[], until = dbm.now() + 1) {
+	const sc = allTime(ids, undefined, until);
 	const g = s.genres(sc, 1000);
 	return {
 		top: Object.fromEntries(KINDS.map((k) => [k, s.top(k, sc, 100_000).map(({ id, plays, ms, first, last }) => ({ id, plays, ms, first, last })).sort((a, z) => a.id - z.id)])),
@@ -90,8 +89,11 @@ function expectOrdered(ids: number[]) {
 		}
 }
 
-function expectExact(label: string) {
-	for (const ids of [[1], [2], [1, 2, 3], [4]]) expect(actual(ids), `${label}, users ${ids}`).toEqual(expected(ids));
+function expectExact(label: string, idSets = [[1], [2], [1, 2, 3], [4]]) {
+	for (const ids of idSets) {
+		const until = dbm.now() + 1;
+		expect(actual(ids, until), `${label}, users ${ids}`).toEqual(expected(ids, until));
+	}
 }
 
 test('all-time stats stay exact through every kind of write to plays', () => {
@@ -182,6 +184,58 @@ test('a play dated after now stays out of all-time stats until its time comes', 
 	p.setPlayedAt(4, future, START + DAY);
 	expect(s.top('track', allTime([4])).map((x) => [x.plays, x.first, x.last])).toEqual([[2, START, START + DAY]]);
 	expectExact('after the future play moved back');
+});
+
+test('stats stay exact when the clock ticks between reading the expected and the actual numbers', () => {
+	const a = m.upsertArtist('Boundary Artist');
+	const t = m.upsertTrack(a, null, 'Any Second Now', undefined, 100_000);
+	m.insertPlay({ userId: 4, trackId: t.id, albumId: null, artistId: a, playedAt: dbm.now() + 2, msPlayed: 100_000, source: 'sync', durationMs: 100_000 });
+	let clock = Date.now();
+	const ticking = vi.spyOn(Date, 'now').mockImplementation(() => (clock += 1000));
+	try {
+		expectExact('while the clock ticks', [[4]]);
+	} finally {
+		ticking.mockRestore();
+	}
+});
+
+test('deleting one of two plays with a fractional length leaves exactly the other play', () => {
+	const a = m.upsertArtist('Fraction Artist');
+	const t = m.upsertTrack(a, null, 'Point One', undefined, 240_000);
+	for (const [playedAt, msPlayed] of [[START, 232148.1], [START + DAY, 30000]])
+		m.insertPlay({ userId: 5, trackId: t.id, albumId: null, artistId: a, playedAt, msPlayed, source: 'import', durationMs: 240_000 });
+	const longer = dbm.get('SELECT id FROM plays WHERE user_id = 5 AND played_at = ?', START)!.id;
+	p.deletePlay(5, longer);
+	expect(s.top('track', allTime([5])).map((x) => x.ms)).toEqual([30000]);
+	expectExact('after deleting the fractional play', [[5]]);
+});
+
+test('a play with no album and a play on album -1 stay separate', () => {
+	const a = m.upsertArtist('Negative Album Artist');
+	dbm.run("INSERT INTO albums (id, artist_id, name, key) VALUES (-1, ?, 'Minus One', 'minus one')", a);
+	const t = m.upsertTrack(a, null, 'Both Ways', undefined, 100_000);
+	for (const [playedAt, albumId] of [[START, null], [START + DAY, -1]])
+		m.insertPlay({ userId: 6, trackId: t.id, albumId, artistId: a, playedAt: playedAt!, msPlayed: 100_000, source: 'sync', durationMs: 100_000 });
+	expect(s.top('album', allTime([6])).map((x) => [x.id, x.plays])).toEqual([[-1, 1]]);
+	expectExact('with album -1 next to no album', [[6]]);
+});
+
+test('a missing play_totals table is rebuilt even when its triggers are current', async () => {
+	const want = expected([1, 3]);
+	const olderApp = new DatabaseSync(join(dir, 'trackerr.db'));
+	const fractional = olderApp
+		.prepare("INSERT INTO plays (user_id, track_id, album_id, artist_id, played_at, ms_played, source) SELECT user_id, track_id, album_id, artist_id, played_at + 1, 232148.1, 'import' FROM plays WHERE user_id = 5")
+		.run();
+	olderApp.exec('DROP TABLE play_totals');
+	olderApp.close();
+	vi.resetModules();
+	dbm = await import('./db.js');
+	s = await import('./stats.js');
+	p = await import('./plays.js');
+	expect(actual([1, 3])).toEqual(want);
+	p.deletePlay(5, Number(fractional.lastInsertRowid));
+	expect(s.top('track', allTime([5])).map((x) => x.ms)).toEqual([30000]);
+	expectExact('after rebuilding the dropped table', [[1], [2], [1, 2, 3], [4], [5], [6]]);
 });
 
 test('the database is rebuilt when play_totals or its triggers are missing or stale', async () => {

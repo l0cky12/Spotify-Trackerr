@@ -107,7 +107,7 @@ export async function deezerStep() {
 	run(
 		'UPDATE tracks SET image = COALESCE(image, ?), duration_ms = COALESCE(duration_ms, ?), enriched = ? WHERE id = ?',
 		single?.album?.cover_xl ?? null,
-		match ? match.duration * 1000 : null,
+		match ? Math.round(match.duration * 1000) : null,
 		t.album_image || !t.album_id ? 1 : 2,
 		t.id
 	);
