@@ -2,7 +2,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { all } from '#lib/server/db.js';
 import { entityPage, setBan, setImage } from '#lib/server/entity.js';
 import { bannedIds, recBanned } from '#lib/server/bans.js';
-import { top } from '#lib/server/stats.js';
+import { byArtist, top } from '#lib/server/stats.js';
 import { similarArtists, spotifySearchUrl, withCovers } from '#lib/server/recs.js';
 import { lastfmApp } from '#lib/server/connections.js';
 import { unwatch, upcomingShows, watch, watching } from '#lib/server/shows.js';
@@ -10,13 +10,12 @@ import { unwatch, upcomingShows, watch, watching } from '#lib/server/shows.js';
 export const load: PageServerLoad = (event) => {
 	const e = entityPage(event, 'artist');
 	const scope = { ids: e.view.ids, since: 0, until: Math.floor(Date.now() / 1000) + 1, rankBy: e.view.rankBy, tz: e.view.tz };
-	const filter = `AND p.artist_id = ${e.id}`;
 	return {
 		...e,
 		image: e.row.image_override ?? e.row.image,
 		genres: all('SELECT genre FROM artist_genres WHERE artist_id = ?', e.id).map((g) => g.genre as string),
-		tracks: top('track', scope, 15, 0, filter),
-		albums: top('album', scope, 12, 0, filter),
+		tracks: top('track', scope, 15, 0, byArtist(e.id)),
+		albums: top('album', scope, 12, 0, byArtist(e.id)),
 		lastfm: !!lastfmApp(),
 		// Watching is the viewer's own, so it's left off when looking at someone else's stats.
 		watching: e.view.readonly ? null : watching(event.locals.user!.id, e.id),

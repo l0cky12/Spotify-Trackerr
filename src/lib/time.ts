@@ -26,21 +26,78 @@ export function offsetAt(tz: string, ts: number) {
 	return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - Math.floor(ts);
 }
 
-/** Returns fn(ts) -> Date whose UTC getters read as local wall-clock time in `tz`. */
-export function localizer(tz: string) {
+const dayStart = (ts: number) => ts - (((ts % 86400) + 86400) % 86400);
+
+function offsets(tz: string) {
 	const cache = new Map<number, number>();
 	const off = (h: number) => {
 		let o = cache.get(h);
 		if (o === undefined) cache.set(h, (o = offsetAt(tz, h * 3600)));
 		return o;
 	};
-	return (ts: number) => {
+	const at = (ts: number) => {
 		const h = Math.floor(ts / 3600);
 		// Same offset at both ends of the UTC day means no DST change inside it: one lookup covers 24 hours.
 		const day = h - (((h % 24) + 24) % 24);
-		const o = off(day) === off(day + 24) ? off(day) : off(h);
-		return new Date((ts + o) * 1000);
+		return off(day) === off(day + 24) ? off(day) : off(h);
 	};
+	const sameThrough = (from: number, to: number) => {
+		const o = at(from);
+		for (let day = dayStart(from); day <= to + 86400; day += 86400) if (at(day) !== o) return false;
+		return true;
+	};
+	return { at, sameThrough };
+}
+type Offsets = ReturnType<typeof offsets>;
+
+/** Returns fn(ts) -> Date whose UTC getters read as local wall-clock time in `tz`. */
+export function localizer(tz: string) {
+	const { at } = offsets(tz);
+	return (ts: number) => new Date((ts + at(ts)) * 1000);
+}
+
+const MAX_UTC_OFFSET_SINCE_1900 = 15 * 3600;
+const WINDOW = 2 * MAX_UTC_OFFSET_SINCE_1900;
+
+function localCrossings(offset: Offsets, local: number) {
+	const first = Math.floor((local - WINDOW) / 3600) * 3600;
+	const last = local + WINDOW;
+	if (offset.sameThrough(first, last)) return [local - offset.at(first)];
+	const out: number[] = [];
+	let on = false;
+	for (let s = first; s <= last; s += 3600) {
+		const from = Math.max(s, local - offset.at(s));
+		if (from >= s + 3600) {
+			if (on) out.push(s);
+			on = false;
+		} else {
+			if (on && from > s) out.push(s);
+			if (!on || from > s) out.push(from);
+			on = true;
+		}
+	}
+	return out;
+}
+
+function stretchesBetween(startCrossings: number[], endCrossings: number[]) {
+	const t = [...startCrossings, ...endCrossings].sort((a, b) => a - b);
+	const out: [from: number, to: number][] = [];
+	for (let k = 0; k < t.length; k += 2) if (t[k] < t[k + 1]) out.push([t[k], t[k + 1]]);
+	return out;
+}
+
+type UtcRange = [stretch: number, from: number, to: number];
+
+export function utcRanges(tz: string, localBounds: number[]): UtcRange[] {
+	const offset = offsets(tz);
+	const rows: UtcRange[] = [];
+	let prev = localCrossings(offset, localBounds[0]);
+	for (let i = 0; i + 1 < localBounds.length; i++) {
+		const next = localCrossings(offset, localBounds[i + 1]);
+		for (const [from, to] of stretchesBetween(prev, next)) rows.push([i, from, to]);
+		prev = next;
+	}
+	return rows;
 }
 
 /** UTC timestamp of a local wall-clock moment in `tz` (month is 0-based, overflow allowed). */

@@ -29,21 +29,29 @@ INSERT INTO artists VALUES (1, 'Radiohead', 'radiohead');
 INSERT INTO albums VALUES (1, 1, 'Pablo Honey', 'pablo honey');
 INSERT INTO tracks VALUES (1, 1, 1, 'Creep', 'creep', NULL, 240000, 1);
 INSERT INTO plays VALUES (7, 1, 1, 1, 1, 1000, 240000, 'import'), (9, 1, 1, NULL, 1, 2000, 120000, 'sync');
+CREATE TABLE play_totals (user_id INTEGER, plays INTEGER);
+INSERT INTO play_totals VALUES (1, 99);
 `);
 const before = old.prepare('SELECT * FROM plays ORDER BY id').all();
 old.close();
 process.env.DATA_DIR = dir;
 
 const db = await import('./db.js');
+const stats = await import('./stats.js');
+const allTime = { ids: [1], since: 0, until: db.now() + 1, rankBy: 'plays' as const, tz: 'UTC' };
 
-test('an old plays table is rebuilt with every row kept, and takes the new sources', () => {
+test('an old plays table is rebuilt with every row kept and takes the new sources, and a stale play_totals with no triggers is rebuilt from it', () => {
 	expect(db.all('SELECT * FROM plays ORDER BY id')).toEqual(before);
+	expect(stats.totals(allTime)).toEqual({ plays: 2, ms: 360000, artists: 1, tracks: 1 });
 	for (const [i, source] of ['takeout', 'scrobble'].entries())
 		db.run('INSERT INTO plays (user_id, track_id, album_id, artist_id, played_at, ms_played, source) VALUES (1, 1, NULL, 1, ?, 0, ?)', 3000 + i, source);
 	expect(() => db.run("INSERT INTO plays (user_id, track_id, artist_id, played_at, ms_played, source) VALUES (1, 1, 1, 4000, 0, 'bogus')")).toThrow(/CHECK/);
+	expect(stats.countDistinct('album', allTime)).toBe(1);
+	expect(stats.totals(allTime)).toEqual({ plays: 4, ms: 360000, artists: 1, tracks: 1 });
 	const indexes = db.all("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'plays'").map((r) => r.name);
 	expect(indexes).toEqual(expect.arrayContaining(['plays_user_time', 'plays_user_track', 'plays_user_artist', 'plays_user_album', 'plays_track']));
 	// Foreign keys still hold after the rebuild: deleting the person deletes their plays.
 	db.run('DELETE FROM users WHERE id = 1');
 	expect(db.get('SELECT COUNT(*) n FROM plays').n).toBe(0);
+	expect(stats.totals(allTime).plays).toBe(0);
 });

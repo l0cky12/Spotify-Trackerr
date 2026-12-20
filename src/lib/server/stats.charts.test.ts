@@ -99,5 +99,8 @@ test('top lists can be sorted by last and first played, and report both', () => 
 	const known = s.top('track', scope, 1)[0];
 	expect(known.first).toBe(Date.parse('2022-06-15T12:00:00Z') / 1000);
 	expect(known.last).toBe(Date.parse('2023-06-15T13:00:00Z') / 1000);
-	expect(s.playsPerMonth([1], 'UTC').months.filter((x) => x.plays).map((x) => [x.label, x.plays])).toEqual([['Jun 2022', 1], ['Jun 2023', 5]]);
+	const span = s.monthSpan([1], 'UTC')!;
+	expect(span).toEqual({ first: { y: 2022, m: 5 }, last: { y: 2023, m: 5 } });
+	expect(s.playsPerMonth([1], 'UTC', span.first, span.last).filter((x) => x.plays).map((x) => [x.label, x.plays])).toEqual([['Jun 2022', 1], ['Jun 2023', 5]]);
+	expect(s.monthSpan([99], 'UTC')).toBeNull();
 });
