@@ -9,7 +9,8 @@ export const SORTS: Sort[] = ['plays', 'minutes', 'last', 'first'];
 export type Scope = { ids: number[]; since: number; until: number; rankBy: 'plays' | 'minutes'; tz: string; sort?: Sort };
 
 // ids are integers we resolved server-side, so inlining them is safe. Banned songs, albums and artists drop out here, so every stat skips them.
-const users = (ids: number[]) => `(p.user_id IN (${ids.map((n) => Math.trunc(n)).join(',') || 'NULL'})${notBanned(ids)})`;
+const idList = (ids: number[]) => ids.map((n) => Math.trunc(n)).join(',') || 'NULL';
+const users = (ids: number[]) => `(p.user_id IN (${idList(ids)})${notBanned(ids)})`;
 const order = (rankBy: string) => (rankBy === 'minutes' ? 'ms DESC, plays DESC' : 'plays DESC, ms DESC');
 const ORDERS: Record<Sort, string> = { plays: 'plays DESC, ms DESC', minutes: 'ms DESC, plays DESC', last: 'last DESC, plays DESC', first: 'first DESC, plays DESC' };
 const sortOrder = (s: Scope) => ORDERS[s.sort ?? s.rankBy];
@@ -276,13 +277,19 @@ export function yearDays(s: Scope, year: number) {
 	return { days: Object.fromEntries(days), months };
 }
 
+const EARLIER_CAP = 1000;
+
 /**
  * Query for the songs or artists these people first played in the scope, as rows of (`id`, `first` play): played in it and never
  * before `since`. A banned play neither shows up nor counts as earlier. `where` is extra SQL on `plays p`, applied to both sides.
  */
 function firstPlayed(col: 'track_id' | 'artist_id', s: Scope, where = '', ...params: unknown[]) {
 	// Skip the earlier-play check when these people have no visible play before `since`, as for most all-time scopes.
-	const earlier = !!get(`SELECT 1 FROM plays p INDEXED BY plays_user_time WHERE ${users(s.ids)} AND p.played_at < ? LIMIT 1`, s.since);
+	// Read at most EARLIER_CAP earlier plays, so a long banned history stays cheap. If all of them are banned, keep the check, which is always correct.
+	const before = (cols: string) => `SELECT ${cols} FROM plays p INDEXED BY plays_user_time WHERE p.user_id IN (${idList(s.ids)}) AND p.played_at < ? LIMIT ${EARLIER_CAP}`;
+	const earlier =
+		!!get(`SELECT 1 FROM (${before('p.user_id, p.track_id, p.album_id, p.artist_id')}) p WHERE 1${notBanned(s.ids)} LIMIT 1`, s.since) ||
+		get(`SELECT COUNT(*) n FROM (${before('1')})`, s.since)!.n === EARLIER_CAP;
 	const index = where ? '' : `INDEXED BY ${earlier ? 'plays_user_time' : { track_id: 'plays_user_track', artist_id: 'plays_user_artist' }[col]}`;
 	const sql = `SELECT c.id, c.first FROM (SELECT p.${col} id, MIN(p.played_at) first FROM plays p ${index}
 			WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? ${where} GROUP BY p.${col}) c

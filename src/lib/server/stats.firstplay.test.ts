@@ -164,3 +164,19 @@ test('an all-time scope does not count a song or artist first played before 1970
 	expect(report(scope([6]))).toEqual([0, [], 0, []]);
 	expect(report(scope([7]))).toEqual([1, [track], 1, [artist]]);
 });
+
+test('a long banned history before the scope still lets a visible earlier play rule a song out', () => {
+	dbm.run("INSERT INTO users (id, display_name, timezone, created_at) VALUES (8, 'u8', 'UTC', 0)");
+	const artist = m.upsertArtist('Long Ban');
+	const [banned, old, fresh] = ['Banned', 'Old', 'Fresh'].map((n) => m.upsertTrack(artist, null, `Long Ban ${n}`).id);
+	expect(b.ban(8, 'track', banned)).toBe(true);
+	const since = T0 + 200 * HOUR;
+	const add = (track: number, at: number) =>
+		dbm.run("INSERT INTO plays (user_id, track_id, album_id, artist_id, played_at, ms_played, source) VALUES (8, ?, NULL, ?, ?, 1000, 'sync')", track, artist, at);
+	for (let i = 0; i < 1500; i++) add(banned, since - 2000 + i);
+	add(old, since - 1);
+	add(old, since + 10);
+	add(fresh, since + 20);
+	const sc: Scope = { ids: [8], since, until: since + HOUR, rankBy: 'plays', tz: 'UTC' };
+	expect([s.firstHeardCount(sc), s.firstHeard(sc).map((r) => r.id), s.newArtistsIn(sc)]).toEqual([1, [fresh], 0]);
+});
