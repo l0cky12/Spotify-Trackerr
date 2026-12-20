@@ -28,8 +28,12 @@ function playsOrTotals(s: Scope, f = NONE) {
 		s.until
 	)!.n;
 	return outside
-		? { from: 'plays p', where: `${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? ${f.sql}`, params: [s.since, s.until, ...f.params], plays: 'COUNT(*)', ms: 'SUM(p.ms_played)', first: 'MIN(p.played_at)', last: 'MAX(p.played_at)' }
-		: { from: 'play_totals p', where: `${users(s.ids)} ${f.sql}`, params: f.params, plays: 'SUM(p.plays)', ms: 'SUM(p.ms)', first: 'MIN(p.first)', last: 'MAX(p.last)' };
+		? {
+				from: `(SELECT p.user_id, p.track_id, p.album_id, p.artist_id, 1 plays, p.ms_played ms, p.played_at first, p.played_at last FROM plays p
+					WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? ${f.sql}) p`,
+				params: [s.since, s.until, ...f.params]
+			}
+		: { from: `(SELECT * FROM play_totals p WHERE ${users(s.ids)} ${f.sql}) p`, params: f.params };
 }
 const order = (rankBy: string) => (rankBy === 'minutes' ? 'ms DESC, plays DESC' : 'plays DESC, ms DESC');
 const ORDERS: Record<Sort, string> = { plays: 'plays DESC, ms DESC', minutes: 'ms DESC, plays DESC', last: 'last DESC, plays DESC', first: 'first DESC, plays DESC' };
@@ -45,8 +49,8 @@ export function top(kind: Kind, s: Scope, limit = 10, offset = 0, f = NONE) {
 	// Rank on plays alone, then join names and images for just the page of winners: joining every play first is several times slower.
 	const col = { track: 'track_id', album: 'album_id', artist: 'artist_id' }[kind];
 	const src = playsOrTotals(s, f);
-	const ranked = `SELECT p.${col} id, ${src.plays} plays, ${src.ms} ms, ${src.first} first, ${src.last} last FROM ${src.from}
-		WHERE ${src.where} AND p.${col} IS NOT NULL
+	const ranked = `SELECT p.${col} id, SUM(p.plays) plays, SUM(p.ms) ms, MIN(p.first) first, MAX(p.last) last FROM ${src.from}
+		WHERE p.${col} IS NOT NULL
 		GROUP BY p.${col} ORDER BY ${sortOrder(s)} LIMIT ? OFFSET ?`;
 	const sql = {
 		track: `SELECT t.id, t.name, a.name artist, a.id artist_id, ${IMG.track} image, x.plays, x.ms, x.first, x.last
@@ -63,14 +67,14 @@ export type TopRow = { id: number; name: string; artist: string | null; artist_i
 export function countDistinct(kind: Kind, s: Scope) {
 	const col = { track: 'track_id', album: 'album_id', artist: 'artist_id' }[kind];
 	const src = playsOrTotals(s);
-	return get(`SELECT COUNT(DISTINCT p.${col}) n FROM ${src.from} WHERE ${src.where}`, ...src.params)!.n as number;
+	return get(`SELECT COUNT(DISTINCT p.${col}) n FROM ${src.from}`, ...src.params)!.n as number;
 }
 
 export function totals(s: Scope, f = NONE) {
 	const src = playsOrTotals(s, f);
 	return get(
-		`SELECT COALESCE(${src.plays}, 0) plays, COALESCE(${src.ms}, 0) ms, COUNT(DISTINCT p.artist_id) artists, COUNT(DISTINCT p.track_id) tracks
-		 FROM ${src.from} WHERE ${src.where}`,
+		`SELECT COALESCE(SUM(p.plays), 0) plays, COALESCE(SUM(p.ms), 0) ms, COUNT(DISTINCT p.artist_id) artists, COUNT(DISTINCT p.track_id) tracks
+		 FROM ${src.from}`,
 		...src.params
 	)!;
 }
@@ -83,14 +87,14 @@ export function genres(s: Scope, limit = 12) {
 	const src = playsOrTotals(s);
 	const rows = all(
 		`SELECT g.genre name, SUM(x.plays) plays, SUM(x.ms) ms
-		 FROM (SELECT p.artist_id, ${src.plays} plays, ${src.ms} ms FROM ${src.from} WHERE ${src.where} GROUP BY p.artist_id) x
+		 FROM (SELECT p.artist_id, SUM(p.plays) plays, SUM(p.ms) ms FROM ${src.from} GROUP BY p.artist_id) x
 		 JOIN artist_genres g ON g.artist_id = x.artist_id GROUP BY g.genre ORDER BY ${order(s.rankBy)} LIMIT ?`,
 		...src.params,
 		limit
 	);
 	const covered = get(
-		`SELECT COALESCE(${src.plays}, 0) n FROM ${src.from} WHERE ${src.where}
-		 AND EXISTS (SELECT 1 FROM artist_genres g WHERE g.artist_id = p.artist_id)`,
+		`SELECT COALESCE(SUM(p.plays), 0) n FROM ${src.from}
+		 WHERE EXISTS (SELECT 1 FROM artist_genres g WHERE g.artist_id = p.artist_id)`,
 		...src.params
 	)!.n as number;
 	return { rows, covered };
@@ -100,8 +104,8 @@ export function genres(s: Scope, limit = 12) {
 export function releaseYears(s: Scope) {
 	const src = playsOrTotals(s);
 	return all(
-		`SELECT al.release_year year, ${src.plays} plays FROM ${src.from} JOIN albums al ON al.id = p.album_id
-		 WHERE ${src.where} AND al.release_year IS NOT NULL GROUP BY al.release_year ORDER BY year`,
+		`SELECT al.release_year year, SUM(p.plays) plays FROM ${src.from} JOIN albums al ON al.id = p.album_id
+		 WHERE al.release_year IS NOT NULL GROUP BY al.release_year ORDER BY year`,
 		...src.params
 	) as { year: number; plays: number }[];
 }
