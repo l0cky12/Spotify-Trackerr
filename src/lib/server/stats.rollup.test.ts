@@ -1,4 +1,4 @@
-import { test, expect, beforeAll, vi } from 'vitest';
+import { describe, test, expect, beforeAll, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -231,6 +231,43 @@ test('a fractional play keeps its exact length for duplicate checks, totals and 
 	p.deletePlay(8, fractional);
 	expect(s.totals(allTime([8])).ms).toBe(30_000);
 	expectExact('after moving and deleting a fractional play', [[7], [8]]);
+});
+
+describe('fractional play lengths add up the way the plays table does', () => {
+	const sumOfPlays = (userId: number) => dbm.get('SELECT SUM(ms_played) ms FROM plays WHERE user_id = ?', userId)!.ms;
+	let userId = 100;
+	function playsOf(...lengths: number[]) {
+		const id = ++userId;
+		dbm.run("INSERT INTO users (id, display_name, timezone, created_at) VALUES (?, 'u', 'UTC', 0)", id);
+		const a = m.upsertArtist('Float Artist');
+		const t = m.upsertTrack(a, null, 'Float Song');
+		const ids = lengths.map((msPlayed, i) => {
+			m.insertPlay({ userId: id, trackId: t.id, albumId: null, artistId: a, playedAt: START + i * DAY, msPlayed, source: 'import', durationMs: null });
+			return dbm.get('SELECT id FROM plays WHERE user_id = ? AND played_at = ?', id, START + i * DAY)!.id as number;
+		});
+		return { userId: id, ids };
+	}
+
+	test('deleting a whole play next to a fractional one', async () => {
+		const { userId, ids } = playsOf(29_999.999999999996, 30_000);
+		p.deletePlay(userId, ids[1]);
+		const { formatListened } = await import('../time.js');
+		expect(s.totals(allTime([userId])).ms).toBe(29_999.999999999996);
+		expect(formatListened(s.top('track', allTime([userId]))[0].ms, 'auto')).toBe('0 min');
+	});
+
+	test('fractional plays sum to the same total whatever order they came in', () => {
+		const { userId } = playsOf(10_000.3, 10_000.4, 9_999.3);
+		expect(s.totals(allTime([userId])).ms).toBe(sumOfPlays(userId));
+		expect(s.top('track', allTime([userId]))[0].ms).toBe(sumOfPlays(userId));
+	});
+
+	test('whole plays are exact again once the last fractional play is gone', () => {
+		const { userId, ids } = playsOf(0.1, 0.2, 1000, 2000);
+		for (const i of [2, 0, 1]) p.deletePlay(userId, ids[i]);
+		expect(s.totals(allTime([userId])).ms).toBe(2000);
+		expect(s.top('track', allTime([userId]))[0].ms).toBe(2000);
+	});
 });
 
 test('a play with no album and a play on album -1 stay separate', () => {

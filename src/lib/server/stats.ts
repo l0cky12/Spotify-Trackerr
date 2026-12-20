@@ -1,5 +1,6 @@
 import { all, get } from './db.js';
 import { notBanned } from './bans.js';
+import { FRACTIONAL } from './play-totals.js';
 import { localizer, monthName, fromLocal, dayLabel, periodId, parsePeriod } from '../time.js';
 
 export type Kind = 'track' | 'album' | 'artist';
@@ -20,14 +21,16 @@ const NONE = filter('');
 export const byArtist = (id: number) => filter('AND p.artist_id = ?', id);
 export const inGenre = (genre: string) => filter('AND p.artist_id IN (SELECT artist_id FROM artist_genres WHERE genre = ?)', genre);
 
+// play_totals answers a scope only when it covers every play of its users and their totals are whole numbers.
 function playsOrTotals(s: Scope, f = NONE) {
 	const ids = idList(s.ids);
-	const outside = get(
-		`SELECT EXISTS (SELECT 1 FROM plays WHERE user_id IN (${ids}) AND played_at < ?) OR EXISTS (SELECT 1 FROM plays WHERE user_id IN (${ids}) AND played_at >= ?) n`,
+	const raw = get(
+		`SELECT EXISTS (SELECT 1 FROM plays WHERE user_id IN (${ids}) AND played_at < ?) OR EXISTS (SELECT 1 FROM plays WHERE user_id IN (${ids}) AND played_at >= ?)
+			OR EXISTS (SELECT 1 FROM plays WHERE user_id IN (${ids}) AND ${FRACTIONAL('ms_played')}) n`,
 		s.since,
 		s.until
 	)!.n;
-	return outside
+	return raw
 		? {
 				from: `(SELECT p.user_id, p.track_id, p.album_id, p.artist_id, 1 plays, p.ms_played ms, p.played_at first, p.played_at last FROM plays p
 					WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? ${f.sql}) p`,
