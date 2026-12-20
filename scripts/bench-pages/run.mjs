@@ -79,8 +79,8 @@ const dataUrl = (route) => {
 };
 const isPdf = (route) => route.startsWith('/reports/pdf');
 const isPage = (route) => !route.startsWith('/api/') && !isPdf(route);
-// pdfkit stamps each file with the creation time and an ID derived from it, so drop both before hashing.
-const pdfHash = (body) => createHash('sha256').update(body.toString('latin1').replace(/\/CreationDate \(D:[^)]*\)/, '').replace(/\/ID \[<[0-9a-f]+> <[0-9a-f]+>\]/i, '')).digest('hex');
+// pdfkit stamps each file with the creation time (an indirect `(D:...)` string object) and an ID derived from it, so drop both before hashing.
+const pdfHash = (body) => createHash('sha256').update(body.toString('latin1').replace(/\(D:\d{14}[^)]*\)/g, '').replace(/\/ID \[<[0-9a-f]+> <[0-9a-f]+>\]/i, '')).digest('hex');
 
 async function hit(url) {
 	const t = performance.now();
