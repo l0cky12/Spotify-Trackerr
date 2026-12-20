@@ -414,7 +414,7 @@ function playDays(ids: number[], loc: ReturnType<typeof localizer>) {
 	const offset = (ts: number) => loc(ts).getTime() / 1000 - ts;
 	const mine = users(ids);
 	const days = new Set<number>();
-	const shifting: number[] = [];
+	const shifting = new Set<number>();
 	const utcDays = all(
 		`WITH RECURSIVE d(u, first) AS (
 			SELECT u.value, (SELECT MIN(p.played_at) FROM plays p WHERE ${mine} AND p.user_id = u.value) FROM json_each(?) u
@@ -427,10 +427,10 @@ function playDays(ids: number[], loc: ReturnType<typeof localizer>) {
 	);
 	for (const { day, first, last } of utcDays) {
 		if (offset(day) === offset(day + 86400)) days.add(localDay(loc, first)).add(localDay(loc, last));
-		else shifting.push(day);
+		else shifting.add(day);
 	}
-	if (shifting.length)
-		for (const r of all(`SELECT p.played_at FROM json_each(?) d CROSS JOIN plays p WHERE ${mine} AND p.played_at >= d.value AND p.played_at < d.value + 86400`, JSON.stringify(shifting)))
+	if (shifting.size)
+		for (const r of all(`SELECT p.played_at FROM json_each(?) d CROSS JOIN plays p WHERE ${mine} AND p.played_at >= d.value AND p.played_at < d.value + 86400`, JSON.stringify([...shifting])))
 			days.add(localDay(loc, r.played_at));
 	return days;
 }

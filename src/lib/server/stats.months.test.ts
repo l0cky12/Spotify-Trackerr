@@ -61,3 +61,34 @@ test('streaks match the local days of every play', () => {
 	expect(s.streaks([2], 'Asia/Tehran', now).daysPlayed).toBe(2);
 	expect(s.streaks([99], 'UTC', 0)).toEqual({ longest: null, current: null, daysPlayed: 0 });
 });
+
+test('a shared scope reads each play on a DST day once, not once per person', () => {
+	const fallBack = T('2025-11-02T00:00:00Z');
+	const users = Array.from({ length: 32 }, (_, i) => 101 + i);
+	dbm.tx(() => {
+		for (const user of users) {
+			dbm.run("INSERT INTO users (id, display_name, timezone, created_at) VALUES (?, 'u', 'UTC', 0)", user);
+			for (let j = 0; j < 48; j++)
+				dbm.run("INSERT INTO plays (user_id, track_id, album_id, artist_id, played_at, ms_played, source) SELECT ?, id, NULL, artist_id, ?, 200000, 'import' FROM tracks LIMIT 1", user, fallBack + j * 1800);
+		}
+	});
+	const plays = users.length * 48;
+	const prepare = dbm.db.prepare.bind(dbm.db);
+	let rowsRead = 0;
+	dbm.db.prepare = (sql: string) => {
+		const stmt = prepare(sql);
+		const read = stmt.all.bind(stmt);
+		stmt.all = (...p: any[]) => {
+			const rows = read(...p);
+			rowsRead += rows.length;
+			return rows;
+		};
+		return stmt;
+	};
+	try {
+		expect(s.streaks(users, 'America/New_York', fallBack + 86400).daysPlayed).toBe(2);
+	} finally {
+		dbm.db.prepare = prepare;
+	}
+	expect(rowsRead).toBeLessThan(2 * plays);
+});
