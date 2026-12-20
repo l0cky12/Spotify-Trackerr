@@ -151,3 +151,16 @@ test('firstHeard lists songs first played in the same second by id, on every pag
 		expect([...s.firstHeard(sc, 2, 0), ...s.firstHeard(sc, 2, 2)].map((r) => r.id)).toEqual(ids);
 	}
 });
+
+test('an all-time scope does not count a song or artist first played before 1970 as new', () => {
+	for (const id of [6, 7]) dbm.run('INSERT INTO users (id, display_name, timezone, created_at) VALUES (?, ?, ?, 0)', id, `u${id}`, 'UTC');
+	const artist = m.upsertArtist('Pre Epoch');
+	const track = m.upsertTrack(artist, null, 'Pre Epoch Song').id;
+	const later = Date.parse('2024-01-05T00:00:00Z') / 1000;
+	for (const [user, at] of [[6, -60], [6, later], [7, later]])
+		dbm.run("INSERT INTO plays (user_id, track_id, album_id, artist_id, played_at, ms_played, source) VALUES (?, ?, NULL, ?, ?, 1000, 'sync')", user, track, artist, at);
+	const scope = (ids: number[]): Scope => ({ ids, since: 0, until: later + 1, rankBy: 'plays', tz: 'UTC' });
+	const report = (sc: Scope) => [s.firstHeardCount(sc), s.firstHeard(sc).map((r) => r.id), s.newArtistsIn(sc), s.newArtists(sc).map((r) => r.id)];
+	expect(report(scope([6]))).toEqual([0, [], 0, []]);
+	expect(report(scope([7]))).toEqual([1, [track], 1, [artist]]);
+});

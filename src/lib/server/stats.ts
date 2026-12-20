@@ -9,7 +9,8 @@ export const SORTS: Sort[] = ['plays', 'minutes', 'last', 'first'];
 export type Scope = { ids: number[]; since: number; until: number; rankBy: 'plays' | 'minutes'; tz: string; sort?: Sort };
 
 // ids are integers we resolved server-side, so inlining them is safe. Banned songs, albums and artists drop out here, so every stat skips them.
-const users = (ids: number[]) => `(p.user_id IN (${ids.map((n) => Math.trunc(n)).join(',') || 'NULL'})${notBanned(ids)})`;
+const idList = (ids: number[]) => ids.map((n) => Math.trunc(n)).join(',') || 'NULL';
+const users = (ids: number[]) => `(p.user_id IN (${idList(ids)})${notBanned(ids)})`;
 const order = (rankBy: string) => (rankBy === 'minutes' ? 'ms DESC, plays DESC' : 'plays DESC, ms DESC');
 const ORDERS: Record<Sort, string> = { plays: 'plays DESC, ms DESC', minutes: 'ms DESC, plays DESC', last: 'last DESC, plays DESC', first: 'first DESC, plays DESC' };
 const sortOrder = (s: Scope) => ORDERS[s.sort ?? s.rankBy];
@@ -281,7 +282,8 @@ export function yearDays(s: Scope, year: number) {
  * before `since`. A banned play neither shows up nor counts as earlier. `where` is extra SQL on `plays p`, applied to both sides.
  */
 function firstPlayed(col: 'track_id' | 'artist_id', s: Scope, where = '', ...params: unknown[]) {
-	const earlier = s.since > 0;
+	// Skip the earlier-play check when these people have no play before `since` at all, as for most all-time scopes.
+	const earlier = !!get(`SELECT 1 FROM plays INDEXED BY plays_user_time WHERE user_id IN (${idList(s.ids)}) AND played_at < ? LIMIT 1`, s.since);
 	const index = where ? '' : `INDEXED BY ${earlier ? 'plays_user_time' : { track_id: 'plays_user_track', artist_id: 'plays_user_artist' }[col]}`;
 	const sql = `SELECT c.id, c.first FROM (SELECT p.${col} id, MIN(p.played_at) first FROM plays p ${index}
 			WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? ${where} GROUP BY p.${col}) c
