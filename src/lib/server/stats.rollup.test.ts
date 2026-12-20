@@ -268,6 +268,18 @@ describe('fractional play lengths add up the way the plays table does', () => {
 		expect(s.totals(allTime([userId])).ms).toBe(2000);
 		expect(s.top('track', allTime([userId]))[0].ms).toBe(2000);
 	});
+
+	test('a banned fractional play leaves the whole visible plays to play_totals', () => {
+		const { userId } = playsOf(1000, 2000);
+		const a = m.upsertArtist('Banned Float Artist');
+		const t = m.upsertTrack(a, null, 'Banned Float Song');
+		m.insertPlay({ userId, trackId: t.id, albumId: null, artistId: a, playedAt: START, msPlayed: 0.1, source: 'import', durationMs: null });
+		b.ban(userId, 'track', t.id);
+		const read = vi.spyOn(dbm.db, 'prepare');
+		expect(s.totals(allTime([userId])).ms).toBe(3000);
+		expect(read.mock.calls.some(([sql]) => /SUM\(p\.plays\)[\s\S]*FROM play_totals/.test(sql))).toBe(true);
+		read.mockRestore();
+	});
 });
 
 test('a play with no album and a play on album -1 stay separate', () => {

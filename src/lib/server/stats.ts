@@ -21,12 +21,13 @@ const NONE = filter('');
 export const byArtist = (id: number) => filter('AND p.artist_id = ?', id);
 export const inGenre = (genre: string) => filter('AND p.artist_id IN (SELECT artist_id FROM artist_genres WHERE genre = ?)', genre);
 
-// play_totals answers a scope only when it covers every play of its users and their totals are whole numbers.
+// play_totals answers a scope only when it covers every play of its users and their visible totals are whole numbers. A ban hides
+// whole play_totals keys, so a banned fractional play can't touch a visible total.
 function playsOrTotals(s: Scope, f = NONE) {
 	const ids = idList(s.ids);
 	const raw = get(
 		`SELECT EXISTS (SELECT 1 FROM plays WHERE user_id IN (${ids}) AND played_at < ?) OR EXISTS (SELECT 1 FROM plays WHERE user_id IN (${ids}) AND played_at >= ?)
-			OR EXISTS (SELECT 1 FROM plays WHERE user_id IN (${ids}) AND ${FRACTIONAL('ms_played')}) n`,
+			OR EXISTS (SELECT 1 FROM plays p INDEXED BY plays_fractional WHERE ${users(s.ids)} AND ${FRACTIONAL('p.ms_played')}) n`,
 		s.since,
 		s.until
 	)!.n;
