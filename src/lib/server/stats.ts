@@ -1,5 +1,6 @@
 import { all, get } from './db.js';
 import { notBanned } from './bans.js';
+import { FRACTIONAL } from './play-totals.js';
 import { localizer, monthName, fromLocal, dayLabel, periodId, parsePeriod, utcRanges } from '../time.js';
 
 export type Kind = 'track' | 'album' | 'artist';
@@ -11,6 +12,33 @@ export type Scope = { ids: number[]; since: number; until: number; rankBy: 'play
 // ids are integers we resolved server-side, so inlining them is safe. Banned songs, albums and artists drop out here, so every stat skips them.
 const idList = (ids: number[]) => ids.map((n) => Math.trunc(n)).join(',') || 'NULL';
 const users = (ids: number[]) => `(p.user_id IN (${idList(ids)})${notBanned(ids)})`;
+
+const BUILT = Symbol();
+type KeyColumn = 'user_id' | 'track_id' | 'album_id' | 'artist_id';
+export type KeyFilter = { sql: `AND p.${KeyColumn} ${string}` | ''; params: unknown[]; [BUILT]: true };
+const filter = (sql: KeyFilter['sql'], ...params: unknown[]): KeyFilter => ({ sql, params, [BUILT]: true });
+const NONE = filter('');
+export const byArtist = (id: number) => filter('AND p.artist_id = ?', id);
+export const inGenre = (genre: string) => filter('AND p.artist_id IN (SELECT artist_id FROM artist_genres WHERE genre = ?)', genre);
+
+// play_totals answers a scope only when it covers every play of its users and their visible totals are whole numbers. A ban hides
+// whole play_totals keys, so a banned fractional play can't touch a visible total.
+function playsOrTotals(s: Scope, f = NONE) {
+	const ids = idList(s.ids);
+	const raw = get(
+		`SELECT EXISTS (SELECT 1 FROM plays WHERE user_id IN (${ids}) AND played_at < ?) OR EXISTS (SELECT 1 FROM plays WHERE user_id IN (${ids}) AND played_at >= ?)
+			OR EXISTS (SELECT 1 FROM plays p INDEXED BY plays_fractional WHERE ${users(s.ids)} AND ${FRACTIONAL('p.ms_played')}) n`,
+		s.since,
+		s.until
+	)!.n;
+	return raw
+		? {
+				from: `(SELECT p.user_id, p.track_id, p.album_id, p.artist_id, 1 plays, p.ms_played ms, p.played_at first, p.played_at last FROM plays p
+					WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? ${f.sql}) p`,
+				params: [s.since, s.until, ...f.params]
+			}
+		: { from: `(SELECT * FROM play_totals p WHERE ${users(s.ids)} ${f.sql}) p`, params: f.params };
+}
 const order = (rankBy: string) => (rankBy === 'minutes' ? 'ms DESC, plays DESC' : 'plays DESC, ms DESC');
 const ORDERS: Record<Sort, string> = { plays: 'plays DESC, ms DESC', minutes: 'ms DESC, plays DESC', last: 'last DESC, plays DESC', first: 'first DESC, plays DESC' };
 const sortOrder = (s: Scope) => ORDERS[s.sort ?? s.rankBy];
@@ -21,12 +49,12 @@ const IMG = {
 	artist: 'COALESCE(a.image_override, a.image)'
 };
 
-/** `filter` is extra SQL on `plays p`; its `?` placeholders take `params`. */
-export function top(kind: Kind, s: Scope, limit = 10, offset = 0, filter = '', ...params: unknown[]) {
+export function top(kind: Kind, s: Scope, limit = 10, offset = 0, f = NONE) {
 	// Rank on plays alone, then join names and images for just the page of winners: joining every play first is several times slower.
 	const col = { track: 'track_id', album: 'album_id', artist: 'artist_id' }[kind];
-	const ranked = `SELECT p.${col} id, COUNT(*) plays, SUM(p.ms_played) ms, MIN(p.played_at) first, MAX(p.played_at) last FROM plays p
-		WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? AND p.${col} IS NOT NULL ${filter}
+	const src = playsOrTotals(s, f);
+	const ranked = `SELECT p.${col} id, SUM(p.plays) plays, SUM(p.ms) ms, MIN(p.first) first, MAX(p.last) last FROM ${src.from}
+		WHERE p.${col} IS NOT NULL
 		GROUP BY p.${col} ORDER BY ${sortOrder(s)} LIMIT ? OFFSET ?`;
 	const sql = {
 		track: `SELECT t.id, t.name, a.name artist, a.id artist_id, ${IMG.track} image, x.plays, x.ms, x.first, x.last
@@ -36,22 +64,22 @@ export function top(kind: Kind, s: Scope, limit = 10, offset = 0, filter = '', .
 		artist: `SELECT a.id, a.name, NULL artist, NULL artist_id, ${IMG.artist} image, x.plays, x.ms, x.first, x.last
 			FROM (${ranked}) x JOIN artists a ON a.id = x.id`
 	}[kind];
-	return all(`${sql} ORDER BY ${sortOrder(s)}`, s.since, s.until, ...params, limit, offset) as TopRow[];
+	return all(`${sql} ORDER BY ${sortOrder(s)}`, ...src.params, limit, offset) as TopRow[];
 }
 export type TopRow = { id: number; name: string; artist: string | null; artist_id: number | null; image: string | null; plays: number; ms: number; first: number; last: number };
 
 export function countDistinct(kind: Kind, s: Scope) {
 	const col = { track: 'track_id', album: 'album_id', artist: 'artist_id' }[kind];
-	return get(`SELECT COUNT(DISTINCT p.${col}) n FROM plays p WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ?`, s.since, s.until)!.n as number;
+	const src = playsOrTotals(s);
+	return get(`SELECT COUNT(DISTINCT p.${col}) n FROM ${src.from}`, ...src.params)!.n as number;
 }
 
-export function totals(s: Scope, filter = '', ...params: unknown[]) {
+export function totals(s: Scope, f = NONE) {
+	const src = playsOrTotals(s, f);
 	return get(
-		`SELECT COUNT(*) plays, COALESCE(SUM(ms_played), 0) ms, COUNT(DISTINCT artist_id) artists, COUNT(DISTINCT track_id) tracks
-		 FROM plays p WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? ${filter}`,
-		s.since,
-		s.until,
-		...params
+		`SELECT COALESCE(SUM(p.plays), 0) plays, COALESCE(SUM(p.ms), 0) ms, COUNT(DISTINCT p.artist_id) artists, COUNT(DISTINCT p.track_id) tracks
+		 FROM ${src.from}`,
+		...src.params
 	)!;
 }
 
@@ -66,33 +94,29 @@ export function playSpan(ids: number[]) {
 }
 
 export function genres(s: Scope, limit = 12) {
+	const src = playsOrTotals(s);
 	const rows = all(
 		`SELECT g.genre name, SUM(x.plays) plays, SUM(x.ms) ms
-		 FROM (SELECT p.artist_id, COUNT(*) plays, SUM(p.ms_played) ms FROM plays p WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? GROUP BY p.artist_id) x
+		 FROM (SELECT p.artist_id, SUM(p.plays) plays, SUM(p.ms) ms FROM ${src.from} GROUP BY p.artist_id) x
 		 JOIN artist_genres g ON g.artist_id = x.artist_id GROUP BY g.genre ORDER BY ${order(s.rankBy)} LIMIT ?`,
-		s.since,
-		s.until,
+		...src.params,
 		limit
 	);
 	const covered = get(
-		`SELECT COUNT(*) n FROM plays p WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ?
-		 AND EXISTS (SELECT 1 FROM artist_genres g WHERE g.artist_id = p.artist_id)`,
-		s.since,
-		s.until
+		`SELECT COALESCE(SUM(p.plays), 0) n FROM ${src.from}
+		 WHERE EXISTS (SELECT 1 FROM artist_genres g WHERE g.artist_id = p.artist_id)`,
+		...src.params
 	)!.n as number;
 	return { rows, covered };
 }
 
-/** Plays by artists tagged with the genre: pass as `top`/`totals` filter + param. */
-export const inGenre = 'AND p.artist_id IN (SELECT artist_id FROM artist_genres WHERE genre = ?)';
-
 /** Plays per release year (from album release dates). */
 export function releaseYears(s: Scope) {
+	const src = playsOrTotals(s);
 	return all(
-		`SELECT al.release_year year, COUNT(*) plays FROM plays p JOIN albums al ON al.id = p.album_id
-		 WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? AND al.release_year IS NOT NULL GROUP BY al.release_year ORDER BY year`,
-		s.since,
-		s.until
+		`SELECT al.release_year year, SUM(p.plays) plays FROM ${src.from} JOIN albums al ON al.id = p.album_id
+		 WHERE al.release_year IS NOT NULL GROUP BY al.release_year ORDER BY year`,
+		...src.params
 	) as { year: number; plays: number }[];
 }
 
@@ -333,7 +357,7 @@ function firstPlayed(col: 'track_id' | 'artist_id', s: Scope, where = '', ...par
 /** Artists first played in the scope (none of these users played them before `since`), ranked like `top`. */
 export function newArtists(s: Scope, limit = 10) {
 	const fresh = firstPlayed('artist_id', s);
-	return top('artist', s, limit, 0, `AND p.artist_id IN (SELECT id FROM (${fresh.sql}))`, ...fresh.params);
+	return top('artist', s, limit, 0, filter(`AND p.artist_id IN (SELECT id FROM (${fresh.sql}))`, ...fresh.params));
 }
 
 export function newArtistsIn(s: Scope) {
