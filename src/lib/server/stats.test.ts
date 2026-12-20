@@ -23,10 +23,15 @@ test('genre filter ranks only plays by artists tagged with that genre', async ()
 	}
 
 	const s = { ids: [1], since: 0, until: 200, rankBy: 'plays' as const, tz: 'UTC' };
-	const names = (kind: 'track' | 'album' | 'artist', genre: string) => top(kind, s, 10, 0, inGenre, genre).map((r) => [r.name, r.plays]);
-	expect(names('artist', 'rock')).toEqual([['Rocker', 4], ['Popper', 2]]);
-	expect(names('track', 'rock')).toEqual([['Riff', 3], ['Hook', 2], ['Ballad', 1]]);
-	expect(names('album', 'pop')).toEqual([['Popper LP', 2]]);
-	expect(totals(s, inGenre, 'pop')).toMatchObject({ plays: 2, artists: 1, tracks: 1 });
-	expect(totals(s, inGenre, 'jazz').plays).toBe(0);
+	const names = (kind: 'track' | 'album' | 'artist', genre: string) => top(kind, s, 10, 0, inGenre(genre)).map((r) => [r.name, r.plays]);
+	const expectGenres = () => {
+		expect(names('artist', 'rock')).toEqual([['Rocker', 4], ['Popper', 2]]);
+		expect(names('track', 'rock')).toEqual([['Riff', 3], ['Hook', 2], ['Ballad', 1]]);
+		expect(names('album', 'pop')).toEqual([['Popper LP', 2]]);
+		expect(totals(s, inGenre('pop'))).toMatchObject({ plays: 2, artists: 1, tracks: 1 });
+		expect(totals(s, inGenre('jazz')).plays).toBe(0);
+	};
+	expectGenres();
+	run("INSERT INTO plays (user_id, track_id, album_id, artist_id, played_at, ms_played, source) VALUES (1, 1, 1, 1, 300, 1000, 'sync')");
+	expectGenres();
 });

@@ -18,9 +18,9 @@ export const load: PageServerLoad = (event) => {
 		view,
 		range: inYear ? null : range,
 		year: inYear ? year : null,
-		totals: totals(scope, inGenre, name),
-		tracks: top('track', scope, 10, 0, inGenre, name),
-		albums: top('album', scope, 10, 0, inGenre, name),
-		artists: top('artist', scope, 10, 0, inGenre, name)
+		totals: totals(scope, inGenre(name)),
+		tracks: top('track', scope, 10, 0, inGenre(name)),
+		albums: top('album', scope, 10, 0, inGenre(name)),
+		artists: top('artist', scope, 10, 0, inGenre(name))
 	};
 };
