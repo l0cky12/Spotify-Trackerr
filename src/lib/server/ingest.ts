@@ -40,7 +40,6 @@ export function upsertAlbum(artistId: number, name: string, extra: { image?: str
 }
 
 export function upsertTrack(artistId: number, albumId: number | null, name: string, spotifyId?: string, durationMs?: number) {
-	durationMs &&= Math.round(durationMs);
 	const k = key(name);
 	const row = get('SELECT id, spotify_id, duration_ms, album_id FROM tracks WHERE artist_id = ? AND key = ?', artistId, k);
 	if (row) {
@@ -95,7 +94,7 @@ export function insertPlay(p: {
 		p.albumId,
 		p.artistId,
 		p.playedAt,
-		Math.round(p.msPlayed),
+		p.msPlayed,
 		p.source
 	);
 	return true;

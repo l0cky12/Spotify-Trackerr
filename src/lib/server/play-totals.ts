@@ -22,8 +22,11 @@ const ADD_NEW = `INSERT INTO play_totals VALUES (NEW.user_id, NEW.track_id, NEW.
 		ON CONFLICT (${KEY})
 		DO UPDATE SET plays = plays + 1, ms = ms + excluded.ms, first = MIN(first, excluded.first), last = MAX(last, excluded.last);`;
 
+// Subtracting a fractional length can leave float residue (a + b - b != a), so a key that has one re-sums its other plays.
 const REMOVE_OLD = `DELETE FROM play_totals WHERE ${SAME_AS_OLD} AND plays = 1;
-	UPDATE play_totals SET plays = plays - 1, ms = ms - OLD.ms_played,
+	UPDATE play_totals SET plays = plays - 1,
+		ms = IIF(typeof(ms) = 'integer' AND typeof(OLD.ms_played) = 'integer', ms - OLD.ms_played,
+			(SELECT SUM(ms_played) FROM plays INDEXED BY plays_user_track WHERE ${SAME_AS_OLD} AND id <> OLD.id)),
 		first = IIF(OLD.played_at > first, first, (SELECT MIN(played_at) FROM plays INDEXED BY plays_user_track WHERE ${SAME_AS_OLD})),
 		last = IIF(OLD.played_at < last, last, (SELECT MAX(played_at) FROM plays INDEXED BY plays_user_track WHERE ${SAME_AS_OLD}))
 		WHERE ${SAME_AS_OLD};`;
@@ -47,8 +50,6 @@ const SCHEMA = { ...TABLE, ...TRIGGERS };
 const REBUILD = [
 	...Object.keys(TRIGGERS).map((name) => `DROP TRIGGER IF EXISTS ${name}`),
 	'DROP TABLE IF EXISTS play_totals',
-	"UPDATE plays SET ms_played = ROUND(ms_played) WHERE typeof(ms_played) = 'real'",
-	"UPDATE tracks SET duration_ms = ROUND(duration_ms) WHERE typeof(duration_ms) = 'real'",
 	...Object.values(TABLE),
 	`INSERT INTO play_totals SELECT user_id, track_id, album_id, artist_id, COUNT(*), SUM(ms_played), MIN(played_at), MAX(played_at)
 		FROM plays GROUP BY ${KEY} ORDER BY ${KEY}`,

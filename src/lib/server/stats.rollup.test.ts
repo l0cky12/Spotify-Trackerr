@@ -210,6 +210,29 @@ test('deleting one of two plays with a fractional length leaves exactly the othe
 	expectExact('after deleting the fractional play', [[5]]);
 });
 
+test('a fractional play keeps its exact length for duplicate checks, totals and edits', async () => {
+	dbm.run("INSERT INTO users (id, display_name, timezone, created_at) VALUES (7, 'u', 'UTC', 0), (8, 'u', 'UTC', 0)");
+	const a = m.upsertArtist('Exact Length Artist');
+	const t = m.upsertTrack(a, null, 'Two Hundred Seconds');
+	const play = (userId: number, playedAt: number, msPlayed: number, source: 'import' | 'takeout') =>
+		m.insertPlay({ userId, trackId: t.id, albumId: null, artistId: a, playedAt, msPlayed, source, durationMs: null });
+	expect(play(7, START, 200_499.6, 'import')).toBe(true);
+	// 200.4996 s rounds to 200 s, so the window is 230 s and a Takeout play 231 s later is a separate play.
+	expect(play(7, START + 231, 0, 'takeout')).toBe(true);
+
+	expect(play(8, START, 29_999.6, 'import')).toBe(true);
+	const { formatListened } = await import('../time.js');
+	expect(formatListened(s.totals(allTime([8])).ms, 'auto')).toBe('0 min');
+
+	expect(play(8, START + DAY, 30_000, 'import')).toBe(true);
+	const fractional = dbm.get('SELECT id FROM plays WHERE user_id = 8 AND played_at = ?', START)!.id;
+	p.setPlayedAt(8, fractional, START + 2 * DAY);
+	expect(s.totals(allTime([8])).ms).toBe(59_999.6);
+	p.deletePlay(8, fractional);
+	expect(s.totals(allTime([8])).ms).toBe(30_000);
+	expectExact('after moving and deleting a fractional play', [[7], [8]]);
+});
+
 test('a play with no album and a play on album -1 stay separate', () => {
 	const a = m.upsertArtist('Negative Album Artist');
 	dbm.run("INSERT INTO albums (id, artist_id, name, key) VALUES (-1, ?, 'Minus One', 'minus one')", a);
