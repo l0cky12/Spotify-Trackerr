@@ -44,18 +44,18 @@ test('plays per month match bucketing every play, zero months included', () => {
 		const bucketedInJs = s.monthly([1], 'artist_id', artist, tz).months;
 		expect(s.playsPerMonth([1], tz, span.first, span.last), tz).toEqual(bucketedInJs);
 		expect(bucketedInJs.some((x) => !x.plays)).toBe(true);
-		expect(s.playsPerMonth([1], tz, span.first, span.last, 'exists').map((x) => x.plays > 0), tz).toEqual(bucketedInJs.map((x) => x.plays > 0));
+		expect(s.monthsPlayed([1], tz, span.first, span.last), tz).toEqual(bucketedInJs.filter((x) => x.plays).map(({ y, m, label }) => ({ y, m, label })));
 	}
 });
 
 test('streaks match the local days of every play', () => {
 	const now = T('2025-04-07T12:00:00Z');
-	for (const user of [1, 2]) {
-		const plays = dbm.all('SELECT played_at FROM plays WHERE user_id = ?', user).map((r) => r.played_at as number);
+	for (const users of [[1], [2], [1, 2]]) {
+		const plays = dbm.all(`SELECT played_at FROM plays WHERE user_id IN (${users})`).map((r) => r.played_at as number);
 		for (const tz of ZONES) {
 			const loc = localizer(tz);
 			const days = plays.map((ts) => Math.floor(loc(ts).getTime() / 86400000));
-			expect(s.streaks([user], tz, now), `${user} ${tz}`).toEqual(s.streaksFromDays(days, Math.floor(loc(now).getTime() / 86400000)));
+			expect(s.streaks(users, tz, now), `${users} ${tz}`).toEqual(s.streaksFromDays(days, Math.floor(loc(now).getTime() / 86400000)));
 		}
 	}
 	expect(s.streaks([2], 'Asia/Tehran', now).daysPlayed).toBe(2);

@@ -1,7 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { run } from '#lib/server/db.js';
-import { top, monthSpan, playsPerMonth } from '#lib/server/stats.js';
+import { top, monthSpan, monthsPlayed } from '#lib/server/stats.js';
 import { connectionStatus, SpotifyError } from '#lib/server/connections.js';
 import { KINDS, cleanTemplate, createSpotifyPlaylist, deleteTemplate, resolveTemplate, saveTemplate, templateOf, templatesOf, type TemplateParams } from '#lib/server/playlists.js';
 import { localizer, periodId } from '#lib/time.js';
@@ -14,11 +14,7 @@ export const load: PageServerLoad = ({ locals }) => {
 	const thisYear = loc(Date.now() / 1000).getUTCFullYear();
 	const years: number[] = [];
 	for (let y = span ? span.first.y : thisYear; y <= thisYear; y++) years.push(y);
-	const months = span
-		? playsPerMonth([u.id], u.timezone, span.first, span.last, 'exists')
-				.filter((m) => m.plays)
-				.map((m) => ({ id: periodId(m.y, m.m), label: m.label }))
-		: [];
+	const months = span ? monthsPlayed([u.id], u.timezone, span.first, span.last).map((m) => ({ id: periodId(m.y, m.m), label: m.label })) : [];
 	return {
 		kinds: KINDS,
 		templates: templatesOf(u.id),

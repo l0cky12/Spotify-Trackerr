@@ -58,17 +58,10 @@ export function firstPlay(ids: number[]) {
 	return (get(`SELECT MIN(played_at) t FROM plays p WHERE ${users(ids)}`)?.t as number | null) ?? null;
 }
 
-export function lastPlay(ids: number[]) {
-	return (get(`SELECT MAX(played_at) t FROM plays p WHERE ${users(ids)}`)?.t as number | null) ?? null;
-}
-
-export type Tally = 'count' | 'exists';
-
-function playsIn(ids: number[], tz: string, localBounds: number[], tally: Tally) {
-	const n: number[] = new Array(Math.max(localBounds.length - 1, 0)).fill(0);
-	const sql = `SELECT r.value ->> 0 i, ${tally === 'exists' ? 'EXISTS (SELECT 1' : '(SELECT COUNT(*)'} FROM plays p WHERE ${users(ids)} AND p.played_at >= r.value ->> 1 AND p.played_at < r.value ->> 2) n FROM json_each(?) r`;
-	for (const r of all(sql, JSON.stringify(utcRanges(tz, localBounds)))) n[r.i] += r.n;
-	return n;
+export function playSpan(ids: number[]) {
+	const mine = users(ids);
+	const r = get(`SELECT (SELECT MIN(played_at) FROM plays p WHERE ${mine}) first, (SELECT MAX(played_at) FROM plays p WHERE ${mine}) last`);
+	return r?.first == null ? null : { first: r.first as number, last: r.last as number };
 }
 
 export function genres(s: Scope, limit = 12) {
@@ -238,20 +231,32 @@ export type YM = { y: number; m: number };
 const ym = (d: Date): YM => ({ y: d.getUTCFullYear(), m: d.getUTCMonth() });
 
 export function monthSpan(ids: number[], tz: string) {
-	const first = firstPlay(ids);
-	if (first === null) return null;
+	const span = playSpan(ids);
+	if (!span) return null;
 	const loc = localizer(tz);
-	return { first: ym(loc(first)), last: ym(loc(lastPlay(ids)!)) };
+	return { first: ym(loc(span.first)), last: ym(loc(span.last)) };
 }
 
-export function playsPerMonth(ids: number[], tz: string, from: YM, to: YM, tally: Tally = 'count'): Month[] {
+function tallyMonths(ids: number[], tz: string, from: YM, to: YM, tally: (probe: string) => string): Month[] {
 	const count = Math.max((to.y - from.y) * 12 + to.m - from.m + 1, 0);
 	const bounds = Array.from({ length: count + 1 }, (_, i) => Date.UTC(from.y, from.m + i, 1) / 1000);
-	const plays = playsIn(ids, tz, bounds, tally);
+	const plays: number[] = new Array(count).fill(0);
+	const probe = `FROM plays p WHERE ${users(ids)} AND p.played_at >= r.value ->> 1 AND p.played_at < r.value ->> 2`;
+	for (const r of all(`SELECT r.value ->> 0 i, ${tally(probe)} n FROM json_each(?) r`, JSON.stringify(utcRanges(tz, bounds)))) plays[r.i] += r.n;
 	return bounds.slice(0, count).map((b, i) => {
 		const { y, m } = ym(new Date(b * 1000));
 		return { y, m, label: `${monthName(m)} ${y}`, plays: plays[i] };
 	});
+}
+
+export function playsPerMonth(ids: number[], tz: string, from: YM, to: YM) {
+	return tallyMonths(ids, tz, from, to, (probe) => `(SELECT COUNT(*) ${probe})`);
+}
+
+export function monthsPlayed(ids: number[], tz: string, from: YM, to: YM) {
+	return tallyMonths(ids, tz, from, to, (probe) => `EXISTS (SELECT 1 ${probe})`)
+		.filter((m) => m.plays)
+		.map(({ y, m, label }) => ({ y, m, label }));
 }
 
 export type Month = { y: number; m: number; label: string; plays: number };
@@ -403,18 +408,37 @@ export function streaksFromDays(days: Iterable<number>, today: number) {
 	return { longest: longest as Streak | null, current: current as Streak | null, daysPlayed: sorted.length };
 }
 
+const utcDayOf = (t: string) => `${t} - (${t} % 86400 + 86400) % 86400`;
+
+function playDays(ids: number[], loc: ReturnType<typeof localizer>) {
+	const offset = (ts: number) => loc(ts).getTime() / 1000 - ts;
+	const mine = users(ids);
+	const days = new Set<number>();
+	const shifting: number[] = [];
+	const utcDays = all(
+		`WITH RECURSIVE d(u, first) AS (
+			SELECT u.value, (SELECT MIN(p.played_at) FROM plays p WHERE ${mine} AND p.user_id = u.value) FROM json_each(?) u
+			UNION ALL
+			SELECT u, (SELECT MIN(p.played_at) FROM plays p WHERE ${mine} AND p.user_id = d.u AND p.played_at >= ${utcDayOf('d.first')} + 86400) FROM d WHERE first IS NOT NULL
+		)
+		SELECT day, first, (SELECT MAX(p.played_at) FROM plays p WHERE ${mine} AND p.user_id = u AND p.played_at < day + 86400) last
+		FROM (SELECT u, first, ${utcDayOf('first')} day FROM d WHERE first IS NOT NULL)`,
+		JSON.stringify(ids)
+	);
+	for (const { day, first, last } of utcDays) {
+		if (offset(day) === offset(day + 86400)) days.add(localDay(loc, first)).add(localDay(loc, last));
+		else shifting.push(day);
+	}
+	if (shifting.length)
+		for (const r of all(`SELECT p.played_at FROM json_each(?) d CROSS JOIN plays p WHERE ${mine} AND p.played_at >= d.value AND p.played_at < d.value + 86400`, JSON.stringify(shifting)))
+			days.add(localDay(loc, r.played_at));
+	return days;
+}
+
 /** Listening streaks over everything these people played. */
 export function streaks(ids: number[], tz: string, nowTs: number) {
 	const loc = localizer(tz);
-	const first = firstPlay(ids);
-	const days: number[] = [];
-	if (first !== null) {
-		// A day either side: where the clock falls back, a later play can read as the day before the first's.
-		const d0 = localDay(loc, first) - 1;
-		const bounds = Array.from({ length: localDay(loc, lastPlay(ids)!) - d0 + 3 }, (_, i) => (d0 + i) * 86400);
-		playsIn(ids, tz, bounds, 'exists').forEach((n, i) => n && days.push(d0 + i));
-	}
-	return streaksFromDays(days, localDay(loc, nowTs));
+	return streaksFromDays(playDays(ids, loc), localDay(loc, nowTs));
 }
 
 /**
