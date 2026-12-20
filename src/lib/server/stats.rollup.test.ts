@@ -3,9 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-
-// All-time stats read play_totals instead of plays (see source() in stats.ts). These tests recount every answer
-// from the plays themselves after each kind of write, so any drift between the two shows up as a wrong stat.
+import { mulberry32 } from './mulberry32.js';
 
 let dbm: typeof import('./db.js');
 let m: typeof import('./ingest.js');
@@ -30,10 +28,8 @@ beforeAll(async () => {
 	for (const id of [1, 2, 3, 4]) dbm.run("INSERT INTO users (id, display_name, timezone, created_at) VALUES (?, 'u', 'UTC', 0)", id);
 });
 
-/** The all-time scope the pages use: until is a second past now, so a play dated later is outside it. */
 const allTime = (ids: number[], sort?: 'plays' | 'minutes' | 'last' | 'first') => ({ ids, since: 0, until: dbm.now() + 1, rankBy: 'plays' as const, tz: 'UTC', sort });
 
-/** Every stat source() routes, recounted from plays in plain JS. */
 function expected(ids: number[]) {
 	const until = dbm.now() + 1;
 	const bans = dbm.all('SELECT user_id, kind, item_id FROM bans') as { user_id: number; kind: string; item_id: number }[];
@@ -84,7 +80,6 @@ function actual(ids: number[]) {
 	};
 }
 
-/** Each sort orders the list by its own keys; ties may land in any order, so only the keys are compared. */
 function expectOrdered(ids: number[]) {
 	const keys = { plays: ['plays', 'ms'], minutes: ['ms', 'plays'], last: ['last', 'plays'], first: ['first', 'plays'] } as const;
 	for (const sort of ['plays', 'minutes', 'last', 'first'] as const)
@@ -99,17 +94,8 @@ function expectExact(label: string) {
 	for (const ids of [[1], [2], [1, 2, 3], [4]]) expect(actual(ids), `${label}, users ${ids}`).toEqual(expected(ids));
 }
 
-function rng(seed: number) {
-	return () => {
-		seed = (seed + 0x6d2b79f5) | 0;
-		let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
-}
-
 test('all-time stats stay exact through every kind of write to plays', () => {
-	const r = rng(7);
+	const r = mulberry32(7);
 	const pick = <T>(xs: T[]) => xs[Math.floor(r() * xs.length)];
 	const when = () => (r() < 0.07 ? dbm.now() + 1 + Math.floor(r() * 30 * DAY) : START + Math.floor(r() * 4 * 365 * DAY));
 	const names = () => ({ artist: pick(['Alpha', 'Beta', 'Gamma']), album: pick(['', 'One', 'Two']), title: pick(['Song A', 'Song B', 'Song C']) });
@@ -119,8 +105,8 @@ test('all-time stats stay exact through every kind of write to plays', () => {
 			const n = names();
 			const artistId = m.upsertArtist(n.artist);
 			const albumId = n.album ? m.upsertAlbum(artistId, n.album) : null;
-			// Some songs start without a length, so their Takeout and scrobble plays are saved as 0 ms until one is learned.
-			const track = m.upsertTrack(artistId, albumId, n.title, undefined, r() < 0.5 ? 200_000 : undefined);
+			const lengthIfKnown = r() < 0.5 ? 200_000 : undefined;
+			const track = m.upsertTrack(artistId, albumId, n.title, undefined, lengthIfKnown);
 			const source = pick(['import', 'sync', 'takeout', 'scrobble'] as const);
 			const msPlayed = source === 'import' || source === 'sync' ? 1000 + Math.floor(r() * 300_000) : 0;
 			m.insertPlay({ userId: pick([1, 1, 2, 3]), trackId: track.id, albumId, artistId, playedAt: when(), msPlayed, source, durationMs: track.durationMs });
@@ -147,8 +133,7 @@ test('all-time stats stay exact through every kind of write to plays', () => {
 			const from = when();
 			p.deletePlays(x.user_id, r() < 0.5 ? { artistId: x.artist_id } : { since: from, until: from + 60 * DAY });
 		},
-		learnLength() {
-			// Runs plays_fill_length, whose UPDATE of plays must reach play_totals through its own trigger.
+		fillLength() {
 			const t = pick(dbm.all('SELECT artist_id, name FROM tracks WHERE duration_ms IS NULL') as { artist_id: number; name: string }[]);
 			if (t) m.upsertTrack(t.artist_id, null, t.name, undefined, 180_000);
 		},
@@ -165,7 +150,7 @@ test('all-time stats stay exact through every kind of write to plays', () => {
 			if (al) dbm.run('UPDATE albums SET release_year = ? WHERE id = ?', pick([1994, 1997, 2003]), al.id);
 		}
 	};
-	const weighted = Object.entries({ insert: 12, movePlay: 3, relinkOne: 3, relinkSong: 1, deleteOne: 2, deleteMany: 1, learnLength: 1, banOrUnban: 1, tag: 1 }).flatMap(([op, w]) =>
+	const weighted = Object.entries({ insert: 12, movePlay: 3, relinkOne: 3, relinkSong: 1, deleteOne: 2, deleteMany: 1, fillLength: 1, banOrUnban: 1, tag: 1 }).flatMap(([op, w]) =>
 		new Array(w).fill(op)
 	);
 	expectExact('empty');
@@ -175,13 +160,11 @@ test('all-time stats stay exact through every kind of write to plays', () => {
 		expectExact(`step ${i} (${op})`);
 	}
 	expectOrdered([1, 2, 3]);
-	// The run covered what it means to: future plays, 0 ms plays that later learned a length, bans and empty albums.
 	expect(dbm.get('SELECT COUNT(*) n FROM plays WHERE played_at > ?', dbm.now())!.n).toBeGreaterThan(0);
 	expect(dbm.get("SELECT COUNT(*) n FROM plays WHERE source IN ('takeout', 'scrobble') AND ms_played > 0")!.n).toBeGreaterThan(0);
 	expect(dbm.get('SELECT COUNT(*) n FROM plays WHERE album_id IS NULL')!.n).toBeGreaterThan(0);
 	expect(dbm.get('SELECT COUNT(*) n FROM bans')!.n).toBeGreaterThan(0);
 
-	// Deleting a person deletes their plays, and their totals with them.
 	dbm.run('DELETE FROM users WHERE id = 2');
 	expectExact('after deleting user 2');
 	expect(s.totals(allTime([2]))).toEqual({ plays: 0, ms: 0, artists: 0, tracks: 0 });
@@ -195,7 +178,6 @@ test('a play dated after now stays out of all-time stats until its time comes', 
 	play(dbm.now() + DAY);
 	expect(s.totals(allTime([4]))).toEqual({ plays: 1, ms: 100_000, artists: 1, tracks: 1 });
 	expect(s.top('track', allTime([4])).map((x) => [x.plays, x.last])).toEqual([[1, START]]);
-	// Moved into the past, it counts.
 	const future = dbm.get('SELECT id FROM plays WHERE user_id = 4 AND played_at > ?', dbm.now())!.id;
 	p.setPlayedAt(4, future, START + DAY);
 	expect(s.top('track', allTime([4])).map((x) => [x.plays, x.first, x.last])).toEqual([[2, START, START + DAY]]);
@@ -204,21 +186,18 @@ test('a play dated after now stays out of all-time stats until its time comes', 
 
 test('the database is rebuilt when play_totals or its triggers are missing or stale', async () => {
 	const want = expected([1, 3]);
-	// Another process (an older version of the app, say) left a trigger out and the table wrong.
-	const other = new DatabaseSync(join(dir, 'trackerr.db'));
-	other.exec('DROP TRIGGER play_totals_delete; UPDATE play_totals SET plays = plays + 5');
-	other.close();
+	const olderApp = new DatabaseSync(join(dir, 'trackerr.db'));
+	olderApp.exec('DROP TRIGGER play_totals_delete; UPDATE play_totals SET plays = plays + 5');
+	olderApp.close();
 	vi.resetModules();
 	dbm = await import('./db.js');
 	s = await import('./stats.js');
 	p = await import('./plays.js');
 	expect(actual([1, 3])).toEqual(want);
-	// And it keeps up again: deletes reach the totals.
 	const x = dbm.get('SELECT id, user_id FROM plays WHERE user_id = 1 AND played_at < ?', dbm.now())!;
 	p.deletePlay(x.user_id, x.id);
 	expectExact('after a delete on the rebuilt table');
 
-	// A start with everything in place changes nothing.
 	vi.resetModules();
 	dbm = await import('./db.js');
 	s = await import('./stats.js');

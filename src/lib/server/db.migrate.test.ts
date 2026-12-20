@@ -29,7 +29,6 @@ INSERT INTO artists VALUES (1, 'Radiohead', 'radiohead');
 INSERT INTO albums VALUES (1, 1, 'Pablo Honey', 'pablo honey');
 INSERT INTO tracks VALUES (1, 1, 1, 'Creep', 'creep', NULL, 240000, 1);
 INSERT INTO plays VALUES (7, 1, 1, 1, 1, 1000, 240000, 'import'), (9, 1, 1, NULL, 1, 2000, 120000, 'sync');
--- A play_totals of some other shape, with no triggers keeping it in step.
 CREATE TABLE play_totals (user_id INTEGER, plays INTEGER);
 INSERT INTO play_totals VALUES (1, 99);
 `);
@@ -41,7 +40,7 @@ const db = await import('./db.js');
 const stats = await import('./stats.js');
 const allTime = { ids: [1], since: 0, until: db.now() + 1, rankBy: 'plays' as const, tz: 'UTC' };
 
-test('an old plays table is rebuilt with every row kept, and takes the new sources', () => {
+test('an old plays table is rebuilt with every row kept and takes the new sources, and a stale play_totals with no triggers is rebuilt from it', () => {
 	expect(db.all('SELECT * FROM plays ORDER BY id')).toEqual(before);
 	expect(stats.totals(allTime)).toEqual({ plays: 2, ms: 360000, artists: 1, tracks: 1 });
 	for (const [i, source] of ['takeout', 'scrobble'].entries())
