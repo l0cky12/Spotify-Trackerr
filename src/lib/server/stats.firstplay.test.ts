@@ -137,3 +137,17 @@ test('firstHeard and firstHeardCount list songs first played in the scope, newes
 	}
 	expect(nonEmpty).toBeGreaterThan(10);
 });
+
+test('firstHeard lists songs first played in the same second by id, on every page', () => {
+	for (const id of [4, 5]) dbm.run('INSERT INTO users (id, display_name, timezone, created_at) VALUES (?, ?, ?, 0)', id, `u${id}`, 'UTC');
+	const artist = m.upsertArtist('Same Second');
+	const ids = [0, 1, 2, 3].map((n) => m.upsertTrack(artist, null, `Same Second ${n}`).id);
+	const at = T0 + 100 * HOUR;
+	for (const [user, track] of [[5, ids[3]], [4, ids[1]], [5, ids[0]], [4, ids[2]]])
+		dbm.run("INSERT INTO plays (user_id, track_id, album_id, artist_id, played_at, ms_played, source) VALUES (?, ?, NULL, ?, ?, 1000, 'sync')", user, track, artist, at);
+	for (const since of [0, at]) {
+		const sc: Scope = { ids: [4, 5], since, until: at + 1, rankBy: 'plays', tz: 'UTC' };
+		expect(s.firstHeard(sc).map((r) => r.id)).toEqual(ids);
+		expect([...s.firstHeard(sc, 2, 0), ...s.firstHeard(sc, 2, 2)].map((r) => r.id)).toEqual(ids);
+	}
+});

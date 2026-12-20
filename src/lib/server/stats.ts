@@ -278,13 +278,15 @@ export function yearDays(s: Scope, year: number) {
 
 /**
  * Query for the songs or artists these people first played in the scope, as rows of (`id`, `first` play): played in it and never
- * before `since`. A banned play neither shows up nor counts as earlier. `filter` is extra SQL on `plays p`, applied to both sides.
+ * before `since`. A banned play neither shows up nor counts as earlier. `where` is extra SQL on `plays p`, applied to both sides.
  */
-function firstPlayed(col: 'track_id' | 'artist_id', s: Scope, filter = '', ...params: unknown[]) {
-	const sql = `SELECT c.id, c.first FROM (SELECT p.${col} id, MIN(p.played_at) first FROM plays p ${!filter && s.since > 0 ? 'INDEXED BY plays_user_time' : ''}
-			WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? ${filter} GROUP BY p.${col}) c
-		WHERE NOT EXISTS (SELECT 1 FROM plays p WHERE ${users(s.ids)} AND p.${col} = c.id AND p.played_at < ? ${filter})`;
-	return { sql, params: [s.since, s.until, ...params, s.since, ...params] };
+function firstPlayed(col: 'track_id' | 'artist_id', s: Scope, where = '', ...params: unknown[]) {
+	const earlier = s.since > 0;
+	const index = where ? '' : `INDEXED BY ${earlier ? 'plays_user_time' : { track_id: 'plays_user_track', artist_id: 'plays_user_artist' }[col]}`;
+	const sql = `SELECT c.id, c.first FROM (SELECT p.${col} id, MIN(p.played_at) first FROM plays p ${index}
+			WHERE ${users(s.ids)} AND p.played_at >= ? AND p.played_at < ? ${where} GROUP BY p.${col}) c
+		${earlier ? `WHERE NOT EXISTS (SELECT 1 FROM plays p WHERE ${users(s.ids)} AND p.${col} = c.id AND p.played_at < ? ${where})` : ''}`;
+	return { sql, params: [s.since, s.until, ...params, ...(earlier ? [s.since, ...params] : [])] };
 }
 
 /** Artists first played in the scope (none of these users played them before `since`), ranked like `top`. */
@@ -393,14 +395,14 @@ export function streaks(ids: number[], tz: string, nowTs: number) {
 
 /**
  * Songs first played in the scope (never played by these people before `since`), newest discovery first,
- * with their plays so far. `filter` is extra SQL on `plays p` with `?` placeholders taking `params`.
+ * with their plays so far. `where` is extra SQL on `plays p` with `?` placeholders taking `params`.
  */
-export function firstHeard(s: Scope, limit = 50, offset = 0, filter = '', ...params: unknown[]) {
-	const fresh = firstPlayed('track_id', s, filter, ...params);
+export function firstHeard(s: Scope, limit = 50, offset = 0, where = '', ...params: unknown[]) {
+	const fresh = firstPlayed('track_id', s, where, ...params);
 	return all(
 		`SELECT t.id, t.name, a.name artist, a.id artist_id, ${IMG.track} image, t.spotify_id, x.plays, x.ms, x.first, x.last
 		 FROM (SELECT p.track_id id, COUNT(*) plays, SUM(p.ms_played) ms, MIN(p.played_at) first, MAX(p.played_at) last FROM plays p
-		       WHERE ${users(s.ids)} ${filter} AND p.track_id IN (SELECT id FROM (${fresh.sql}) ORDER BY first DESC, id LIMIT ? OFFSET ?) GROUP BY p.track_id) x
+		       WHERE ${users(s.ids)} ${where} AND p.track_id IN (SELECT id FROM (${fresh.sql}) ORDER BY first DESC, id LIMIT ? OFFSET ?) GROUP BY p.track_id) x
 		 JOIN tracks t ON t.id = x.id JOIN artists a ON a.id = t.artist_id LEFT JOIN albums al ON al.id = t.album_id ORDER BY x.first DESC, x.id`,
 		...params,
 		...fresh.params,
