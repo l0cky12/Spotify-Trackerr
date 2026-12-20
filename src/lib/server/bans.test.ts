@@ -54,6 +54,8 @@ test('banning an artist drops their plays from every stat, for the person who ba
 	expect(s.countDistinct('artist', scope())).toBe(2);
 	expect(s.entityTotals([1], 'artist_id', artist('Kids Songs')).plays).toBe(0);
 	expect(s.firstHeardCount(scope())).toBe(4);
+	expect(s.playsPerMonth([1], 'UTC', { y: 2024, m: 2 }, { y: 2024, m: 2 })[0].plays).toBe(4);
+	expect(s.streaks([1], 'UTC', T('2024-03-07T00:00:00Z')).daysPlayed).toBe(4);
 	// Someone else's plays of it still count for them, and for everyone combined.
 	expect(names('artist', [2])).toEqual([['Kids Songs', 1]]);
 	expect(names('artist', [1, 2])).toEqual(expect.arrayContaining([['Radiohead', 3], ['Bjork', 1], ['Kids Songs', 1]]));
