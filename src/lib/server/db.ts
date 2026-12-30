@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS users (
 	timezone TEXT NOT NULL DEFAULT 'UTC',
 	rank_by TEXT NOT NULL DEFAULT 'plays' CHECK (rank_by IN ('plays', 'minutes')),
 	time_unit TEXT NOT NULL DEFAULT 'auto',
+	theme TEXT NOT NULL DEFAULT 'dark' CHECK (theme IN ('dark', 'light', 'system')),
 	public INTEGER NOT NULL DEFAULT 0,
 	spotify_id TEXT UNIQUE,
 	google_id TEXT,
@@ -220,6 +221,7 @@ CREATE TABLE IF NOT EXISTS report_shares (
 export const userColumns = (db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).map((c) => c.name);
 if (!userColumns.includes('lastfm_user')) db.exec('ALTER TABLE users ADD COLUMN lastfm_user TEXT');
 if (!userColumns.includes('listenbrainz_user')) db.exec('ALTER TABLE users ADD COLUMN listenbrainz_user TEXT');
+if (!userColumns.includes('theme')) db.exec("ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT 'dark' CHECK (theme IN ('dark', 'light', 'system'))");
 if (!userColumns.includes('time_unit')) db.exec("ALTER TABLE users ADD COLUMN time_unit TEXT NOT NULL DEFAULT 'auto'");
 // Auto became the default time unit; move everyone onto it once (they can pick a fixed unit again in Settings).
 if (!db.prepare("SELECT 1 FROM settings WHERE key = 'time_unit_auto'").get()) {

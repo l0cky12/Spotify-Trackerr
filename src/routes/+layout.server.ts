@@ -17,6 +17,7 @@ export const load: LayoutServerLoad = ({ locals, url }) => {
 			isAdmin: !!u.is_admin,
 			tz: u.timezone as string,
 			rankBy: u.rank_by as 'plays' | 'minutes',
+			theme: u.theme as string,
 			timeUnit: u.time_unit as TimeUnit,
 			spotify: connectionStatus(u),
 			newShows: newShowCount(u.id, u.timezone)

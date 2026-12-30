@@ -21,7 +21,25 @@ test('signup, import, permissions, logout, and login work in the production buil
 	await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
 	expect((await context.cookies()).find((c) => c.name === 'session')).toMatchObject({ httpOnly: true, sameSite: 'Lax' });
 
+	await page.emulateMedia({ colorScheme: 'light' });
+	await page.goto('/settings?section=prefs');
+	const root = page.locator('html');
+	await expect(root).toHaveCSS('color-scheme', 'dark');
+	const dark = await root.evaluate((el) => getComputedStyle(el).backgroundColor);
+	await page.getByRole('radio', { name: 'Light' }).check();
+	await expect(root).toHaveCSS('color-scheme', 'light');
+	await page.getByRole('button', { name: 'Save preferences' }).click();
+	await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
+	await page.reload();
+	await expect(page.getByRole('radio', { name: 'Light' })).toBeChecked();
+	await page.getByRole('radio', { name: 'System' }).check();
+	await page.getByRole('button', { name: 'Save preferences' }).click();
+	await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
 	await page.goto('/');
+	await expect(root).toHaveCSS('color-scheme', 'light dark');
+	await expect(root).not.toHaveCSS('background-color', dark);
+	await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+	await expect(root).toHaveCSS('background-color', dark);
 	await expect(page.getByRole('heading', { name: 'No listening history yet' })).toBeVisible();
 	await page.goto('/settings?section=import');
 	const historyFile = {
@@ -49,6 +67,14 @@ test('signup, import, permissions, logout, and login work in the production buil
 	await expect(page.getByRole('heading', { name: 'No listening history yet' })).toHaveCount(0);
 	await expect(page.getByRole('heading', { name: 'Top songs' })).toBeVisible();
 
+	await expect(page.locator('.sleeve .art').first()).toHaveCSS('transition-duration', '0s');
+	await page.setViewportSize({ width: 320, height: 740 });
+	await expect(page.getByRole('button', { name: /Menu/ })).toBeVisible();
+	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+	await page.getByRole('button', { name: /Menu/ }).click();
+	await page.getByRole('link', { name: 'Settings', exact: true }).click();
+	await expect(page.getByRole('button', { name: /Menu/ })).toHaveAttribute('aria-expanded', 'false');
+	await page.setViewportSize({ width: 1280, height: 720 });
 	await page.goto('/settings?section=admin');
 	await page.getByLabel('Username', { exact: true }).fill('ci-reader');
 	await page.getByLabel('Password', { exact: true }).fill('test-only-password');

@@ -22,7 +22,6 @@ export const load: PageServerLoad = (event) => {
 		blasts: hasAny ? onThisDay(view.ids, view.tz, nowTs, 5, view.rankBy) : [],
 		view,
 		range,
-		since: scope.since,
 		hasAny,
 		totals: totals(scope),
 		albumsCount: countDistinct('album', scope),

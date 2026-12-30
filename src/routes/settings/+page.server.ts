@@ -99,7 +99,10 @@ export const actions = {
 		const name = String(f.get('display_name') ?? '').trim().slice(0, 60) || locals.user!.display_name;
 		const unit = String(f.get('time_unit')) as TimeUnit;
 		const timeUnit = TIME_UNIT_CHOICES.includes(unit) ? unit : 'auto';
-		run('UPDATE users SET display_name = ?, timezone = ?, rank_by = ?, time_unit = ?, public = ? WHERE id = ?', name, tz, f.get('rank_by') === 'minutes' ? 'minutes' : 'plays', timeUnit, f.get('public') ? 1 : 0, locals.user!.id);
+		const theme = f.get('theme') ?? locals.user!.theme;
+		if (theme !== 'dark' && theme !== 'light' && theme !== 'system') return fail(400, { section: 'prefs', error: 'Choose Dark, Light or System.' });
+		run('UPDATE users SET display_name = ?, timezone = ?, rank_by = ?, time_unit = ?, theme = ?, public = ? WHERE id = ?', name, tz, f.get('rank_by') === 'minutes' ? 'minutes' : 'plays', timeUnit, theme, f.get('public') ? 1 : 0, locals.user!.id);
+		locals.user!.theme = theme;
 		return { section: 'prefs', saved: true };
 	},
 	/** Sets the profile picture from an upload or one of the person's top-artist pictures; neither clears it. */

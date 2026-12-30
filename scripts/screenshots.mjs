@@ -169,9 +169,7 @@ try {
 		await page.waitForFunction(() => [...document.querySelectorAll('.chart > svg, .trends > svg')]
 			.every((svg) => Math.abs(svg.getBoundingClientRect().width - svg.parentElement.clientWidth) < 2));
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-		if (file === 'dashboard-phone.png' && overflow > 0)
-			console.warn(`Phone layout has ${overflow}px of existing horizontal overflow; preserving it in the demo capture.`);
-		else assert(overflow <= 0, `${path} overflows horizontally`);
+		assert(overflow <= 0, `${path} overflows horizontally`);
 		assert(await page.evaluate(() => [...document.images].every((img) => img.complete && img.naturalWidth > 0)), `${path} has broken images`);
 		await page.screenshot({ path: join(outputDir, file), fullPage, animations: 'disabled' });
 		console.log(`Captured ${file}`);
@@ -249,7 +247,7 @@ try {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await capture('dashboard-phone.png', '/?range=30d', 'Your listening', false);
 	assert.deepEqual(errors, [], 'Browser JavaScript errors');
-	console.log('Screenshot checks passed: current title, page content, artwork, chart sizing, desktop overflow, and browser errors.');
+	console.log('Screenshot checks passed: current title, page content, artwork, chart sizing, desktop and phone overflow, and browser errors.');
 } finally {
 	try { await browser?.close(); }
 	finally {

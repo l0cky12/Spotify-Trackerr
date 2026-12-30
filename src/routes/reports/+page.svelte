@@ -195,7 +195,7 @@
 		flex: none;
 	}
 	.stop {
-		color: #f09a9a;
+		color: var(--critical);
 	}
 	.error {
 		margin: 0 0 16px;

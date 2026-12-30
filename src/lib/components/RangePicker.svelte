@@ -20,6 +20,18 @@
 		border-radius: 8px;
 		width: fit-content;
 	}
+	@media (max-width: 620px) {
+		.ranges {
+			display: grid;
+			grid-template-columns: repeat(4, 1fr);
+			width: 100%;
+			text-align: center;
+		}
+		.ranges a {
+			padding: 8px 2px;
+			font-size: 0.8rem;
+		}
+	}
 	a {
 		padding: 6px 12px;
 		border-radius: 6px;
@@ -33,7 +45,7 @@
 		color: var(--ink);
 	}
 	a[aria-current] {
-		background: var(--ink);
+		background: var(--accent);
 		color: var(--page);
 		font-weight: 600;
 	}

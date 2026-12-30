@@ -86,6 +86,8 @@
 		margin-bottom: 8px;
 	}
 	.legend {
+		overflow-wrap: anywhere;
+		min-width: 0;
 		list-style: none;
 		margin: 0;
 		padding: 0;
@@ -135,7 +137,8 @@
 		font-size: 0.8rem;
 		display: grid;
 		gap: 2px;
-		white-space: nowrap;
+		max-width: min(100%, 190px);
+		overflow-wrap: anywhere;
 		z-index: 2;
 	}
 </style>

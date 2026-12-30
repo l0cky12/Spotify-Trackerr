@@ -166,7 +166,7 @@
 		max-width: 60ch;
 	}
 	.banner {
-		background: #3d2e12;
+		background: light-dark(#fff0ce, #3d2e12);
 		padding: 8px 14px;
 		border-radius: 8px;
 		font-size: 0.9rem;

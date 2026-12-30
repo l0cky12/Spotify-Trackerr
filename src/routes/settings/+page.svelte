@@ -192,6 +192,15 @@
 
 {#snippet prefsSection()}
 <form method="POST" action="?section=prefs&/prefs" use:enhance={() => ({ update }) => update({ reset: false })} class="stack">
+	<fieldset class="appearance">
+		<legend>Appearance</legend>
+		{#each ['Dark', 'Light', 'System'] as mode (mode)}
+			<label class="inline">
+				<input type="radio" name="theme" value={mode.toLowerCase()} checked={data.me?.theme === mode.toLowerCase()} />
+				{mode}
+			</label>
+		{/each}
+	</fieldset>
 	<label>Display name <input name="display_name" value={data.u.displayName} maxlength="60" /></label>
 	<label>
 		Time zone
@@ -578,7 +587,25 @@
 	.sync {
 		margin-bottom: 14px;
 	}
+	.appearance {
+		grid-template-columns: repeat(3, 1fr);
+	}
+	.appearance label {
+		justify-content: center;
+		padding: 10px 0;
+		border-radius: 9px;
+		background: var(--surface-2);
+		cursor: pointer;
+		gap: 4px;
+	}
+	.appearance input {
+		margin: 0;
+	}
+	.appearance label:has(:checked) {
+		box-shadow: inset 0 0 0 2px var(--accent);
+	}
 	.stack {
+		grid-template-columns: minmax(0, 1fr);
 		display: grid;
 		gap: 12px;
 	}
@@ -773,7 +800,7 @@
 	}
 	@media (max-width: 760px) {
 		.layout {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 			gap: 14px;
 		}
 		nav {
