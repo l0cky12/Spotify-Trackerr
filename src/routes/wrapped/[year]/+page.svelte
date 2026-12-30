@@ -159,6 +159,8 @@
 		margin-bottom: 20px;
 	}
 	.top1 {
+		min-width: 0;
+		overflow-wrap: anywhere;
 		display: grid;
 		gap: 4px;
 		text-decoration: none;

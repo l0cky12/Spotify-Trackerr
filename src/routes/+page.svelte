@@ -14,11 +14,11 @@
 	import { RANGES } from '#lib/time.js';
 
 	let { data } = $props();
-	const rangeLabel = $derived(RANGES.find((r) => r.id === data.range)!.label.toLowerCase());
-	const days = $derived(data.since ? (Date.now() / 1000 - data.since) / 86400 : null);
+	const range = $derived(RANGES.find((r) => r.id === data.range)!);
+	const days = $derived(range.secs / 86400);
 	const perDay = $derived(days ? data.totals.plays / days : null);
 	const rankBy = $derived(data.view.rankBy);
-	const prevLabel = $derived(data.range === '24h' ? 'Previous 24 hours' : data.range === 'all' ? '' : `Previous ${RANGES.find((r) => r.id === data.range)!.label.toLowerCase()}`);
+	const prevLabel = $derived(data.range === '24h' ? 'Previous 24 hours' : data.range === 'all' ? '' : `Previous ${range.label.toLowerCase()}`);
 	const everyone = $derived(page.url.searchParams.get('user') === 'all');
 
 	const list = (rows: any[], kind: string) =>
@@ -28,7 +28,7 @@
 <div class="top">
 	<div>
 		<h1>{data.view.label ?? 'Your listening'}</h1>
-		<p class="muted">Last {rangeLabel === 'all time' ? 'everything' : rangeLabel}{data.view.rankBy === 'minutes' ? ', ranked by time listened' : ''}</p>
+		<p class="muted">{range.id === 'all' ? range.label : `Last ${range.label.toLowerCase()}`}{data.view.rankBy === 'minutes' ? ', ranked by time listened' : ''}</p>
 	</div>
 	<div class="controls">
 		{#if data.otherViewers && !data.view.readonly}
@@ -183,6 +183,7 @@
 		margin: 4px 0 0;
 	}
 	.controls {
+		min-width: 0;
 		display: flex;
 		gap: 16px;
 		align-items: center;
@@ -212,11 +213,12 @@
 	.totals {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 8px 40px;
+		gap: 14px;
 		margin: 0 0 20px;
-		padding: 0 4px;
+		padding: 0 6px;
 	}
 	.totals div {
+		flex: 1 0 auto;
 		display: flex;
 		flex-direction: column-reverse;
 	}
@@ -226,7 +228,8 @@
 	}
 	dd {
 		margin: 0;
-		font-size: 1.6rem;
+		font-size: clamp(1.5rem, 3vw, 2.3rem);
+		line-height: 1.2;
 		font-weight: 700;
 		font-stretch: 80%;
 	}
@@ -283,6 +286,9 @@
 	.discovery span {
 		display: grid;
 		min-width: 0;
+	}
+	.discovery strong {
+		overflow-wrap: anywhere;
 	}
 	.discovery small {
 		color: var(--ink-2);

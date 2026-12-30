@@ -189,6 +189,7 @@
 		background: linear-gradient(90deg, color-mix(in srgb, var(--page) 72%, transparent) 30%, color-mix(in srgb, var(--page) 15%, transparent));
 	}
 	.hero-text {
+		overflow-wrap: anywhere;
 		min-width: 0;
 		max-width: 640px;
 	}
@@ -296,11 +297,11 @@
 	}
 	.up .pill {
 		background: color-mix(in srgb, var(--good) 22%, transparent);
-		color: #6bdc6b;
+		color: var(--good);
 	}
 	.down .pill {
 		background: color-mix(in srgb, var(--critical) 20%, transparent);
-		color: #f09a9a;
+		color: var(--critical);
 	}
 	.vs {
 		color: var(--muted);

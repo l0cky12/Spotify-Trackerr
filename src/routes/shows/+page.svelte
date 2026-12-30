@@ -106,7 +106,7 @@
 		margin: 6px 0 0;
 	}
 	.banner {
-		background: #1f2a3d;
+		background: light-dark(#e1ebff, #1f2a3d);
 		padding: 8px 14px;
 		border-radius: 8px;
 		font-size: 0.9rem;
@@ -123,6 +123,8 @@
 		gap: 20px;
 	}
 	.list {
+		overflow-wrap: anywhere;
+		grid-template-columns: minmax(0, 1fr);
 		list-style: none;
 		padding: 0;
 		margin: 12px 0 0;
@@ -181,6 +183,14 @@
 	.small-btn {
 		padding: 3px 9px;
 		font-size: 0.8rem;
+	}
+	@media (max-width: 520px) {
+		.shows li {
+			flex-wrap: wrap;
+		}
+		.shows .grow {
+			flex-basis: calc(100% - 60px);
+		}
 	}
 	@media (max-width: 860px) {
 		.cols {

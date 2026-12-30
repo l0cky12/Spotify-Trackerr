@@ -145,9 +145,12 @@ See the [artist](docs/screenshots/artist.png), [album](docs/screenshots/album.pn
 </details>
 
 <details>
-<summary>Preferences: rankings, listening-time units, and visibility</summary>
+<summary>Preferences: appearance, rankings, listening-time units, and visibility</summary>
 
-![Preferences showing ranking choices, listening-time display units, and listening visibility](docs/screenshots/settings-preferences.png)
+Trackerr starts in dark mode. In **Settings → Preferences**, choose **Dark**, **Light**, or
+**System** to preview it, then select **Save preferences**. System follows the device you're using.
+
+![Preferences showing Dark, Light, and System appearance options, ranking choices, listening-time display units, and listening visibility](docs/screenshots/settings-preferences.png)
 
 </details>
 

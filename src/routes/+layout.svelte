@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '@fontsource-variable/archivo/wdth.css';
 	import '../app.css';
+	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
 	import { u } from '#lib/nav.js';
@@ -8,6 +9,10 @@
 	import { openInApp } from '#lib/spotify-app.js';
 
 	let { data, children } = $props();
+	let menuOpen = $state(false);
+	afterNavigate(() => {
+		menuOpen = false;
+	});
 	const links = [
 		{ href: '/', label: 'Dashboard' },
 		{ href: '/history', label: 'History' },
@@ -32,8 +37,11 @@
 <!-- A shared Report stands on its own, even for a friend who also has an account here. -->
 {#if data.me && !page.url.pathname.startsWith('/share/')}
 	<header>
-		<a class="brand" href="/">Trackerr</a>
-		<nav>
+		<a class="brand" href="/"><img src={favicon} width="30" height="30" alt="" />Trackerr</a>
+		<button class="secondary menu" aria-expanded={menuOpen} aria-controls="navigation" onclick={() => menuOpen = !menuOpen}>
+			{menuOpen ? 'Close' : 'Menu'}{#if data.me.newShows}<span class="badge">{data.me.newShows}</span><span class="sr-only"> new shows</span>{/if}
+		</button>
+		<nav id="navigation" class:collapsed={!menuOpen}>
 			{#each links as l (l.href)}
 				<a href={l.own ? l.href : u(l.href)} aria-current={active(l.href) ? 'page' : undefined}>
 					{l.label}{#if l.href === '/shows' && data.me.newShows}<span class="badge" title="{data.me.newShows} new shows near you">{data.me.newShows}</span><span class="sr-only"> new</span>{/if}
@@ -55,7 +63,7 @@
 	{/if}
 {/if}
 
-<main>
+<main data-theme={data.me?.theme}>
 	{@render children()}
 </main>
 
@@ -64,14 +72,21 @@
 		display: flex;
 		align-items: center;
 		gap: 28px;
-		padding: 14px 28px;
+		padding: 14px max(28px, (100% - 1224px) / 2);
+		background: var(--surface);
 		border-bottom: 1px solid var(--grid);
 		flex-wrap: wrap;
 	}
+	.menu {
+		display: none;
+	}
 	.brand {
+		display: flex;
+		align-items: center;
+		gap: 9px;
 		font-weight: 800;
 		font-stretch: 70%;
-		font-size: 1.35rem;
+		font-size: 1.55rem;
 		text-decoration: none;
 		letter-spacing: -0.01em;
 	}
@@ -88,10 +103,10 @@
 	}
 	nav a:hover {
 		color: var(--ink);
-		background: var(--surface);
+		background: var(--surface-2);
 	}
 	nav a[aria-current] {
-		color: var(--ink);
+		color: var(--accent);
 		background: var(--surface-2);
 	}
 	.badge {
@@ -120,15 +135,34 @@
 		font-size: 0.9rem;
 	}
 	.banner.view {
-		background: #1f2a3d;
+		background: light-dark(#e1ebff, #1f2a3d);
 	}
 	.banner.warn {
-		background: #3d2e12;
+		background: light-dark(#fff0ce, #3d2e12);
 	}
 	main {
 		max-width: 1280px;
 		margin: 0 auto;
 		padding: 28px;
+	}
+	@media (max-width: 1020px) {
+		header {
+			justify-content: space-between;
+			gap: 10px;
+		}
+		nav {
+			width: 100%;
+			display: grid;
+			grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+		}
+	}
+	@media (max-width: 1020px) and (scripting: enabled) {
+		.menu {
+			display: block;
+		}
+		nav.collapsed {
+			display: none;
+		}
 	}
 	@media (max-width: 640px) {
 		header,

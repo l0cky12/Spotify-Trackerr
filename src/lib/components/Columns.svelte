@@ -99,7 +99,7 @@
 		{/each}
 	</svg>
 	{#if hover !== null}
-		<div class="tip" style:left="{Math.min(x(hover), width - 150)}px" style:top="{Math.max(0, y(values[hover]) - 56)}px">
+		<div class="tip" style:left="{Math.min(x(hover), width - 180)}px" style:top="{Math.max(0, y(values[hover]) - 56)}px">
 			<strong>{labels[hover]}</strong>
 			<span><i class="sw cur"></i>{fmt(values[hover])} {unit}</span>
 			{#if prev}<span><i class="sw prev"></i>{fmt(prev[hover])} {unit}, {prevName.toLowerCase()}</span>{/if}
@@ -144,6 +144,18 @@
 	.col {
 		fill: var(--series-1);
 		transition: opacity 0.1s;
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.col {
+			transform-box: fill-box;
+			transform-origin: bottom;
+			transition: opacity 100ms, transform 320ms cubic-bezier(.2,.7,.2,1);
+		}
+		@starting-style {
+			.col {
+				transform: scaleY(0);
+			}
+		}
 	}
 	.col.hi {
 		fill: var(--series-4);
@@ -191,7 +203,7 @@
 		font-size: 0.8rem;
 		display: grid;
 		gap: 2px;
-		white-space: nowrap;
+		max-width: min(100%, 180px);
 		z-index: 2;
 	}
 	.tip em {

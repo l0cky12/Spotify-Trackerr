@@ -31,7 +31,7 @@
 	}
 	.row {
 		display: grid;
-		grid-template-columns: 2.5rem repeat(24, 1fr);
+		grid-template-columns: 2.5rem repeat(24, minmax(0, 1fr));
 		gap: 3px;
 	}
 	.day,
@@ -46,6 +46,8 @@
 		aspect-ratio: 1;
 		border-radius: 3px;
 		min-height: 10px;
+		min-width: 0;
+		max-width: 100%;
 	}
 	.scale {
 		display: flex;

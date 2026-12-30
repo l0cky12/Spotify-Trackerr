@@ -1,27 +1,44 @@
+/* Preview the selected radio until the account preference is saved. */
+:root:has(main[data-theme='light']) {
+	color-scheme: light;
+}
+:root:has(main[data-theme='system']) {
+	color-scheme: light dark;
+}
+:root:has(input[name='theme'][value='light']:checked) {
+	color-scheme: light;
+}
+:root:has(input[name='theme'][value='system']:checked) {
+	color-scheme: light dark;
+}
+:root:has(input[name='theme'][value='dark']:checked) {
+	color-scheme: dark;
+}
 :root {
 	color-scheme: dark;
-	--page: #131118;
-	--surface: #1c1922;
-	--surface-2: #26222e;
-	--surface-3: #322d3b;
-	--ink: #f4f0f7;
-	--ink-2: #bdb6c8;
-	--muted: #8b8596;
-	--grid: #2c2834;
-	--axis: #3d3846;
-	--border: rgba(255, 255, 255, 0.1);
-	--action: #2f74c9;
-	--good: #0ca30c;
-	--critical: #e66767;
-	/* categorical, validated on --surface */
-	--series-1: #3987e5;
-	--series-2: #d95926;
-	--series-3: #199e70;
-	--series-4: #c98500;
-	--series-5: #d55181;
-	--series-6: #008300;
-	--series-7: #9085e9;
-	--series-8: #e66767;
+	--page: light-dark(#f5f5fa, #101016);
+	--surface: light-dark(#fff, #1b1b24);
+	--surface-2: light-dark(#eeeef6, #292935);
+	--surface-3: light-dark(#e3e2f0, #383847);
+	--ink: light-dark(#191824, #faf9ff);
+	--ink-2: light-dark(#474657, #ceccdb);
+	--muted: light-dark(#606073, #a7a6bb);
+	--grid: light-dark(#e1e0ec, #30303e);
+	--axis: light-dark(#bcbacd, #505062);
+	--border: light-dark(#d6d5e3, #ffffff20);
+	--accent: light-dark(#5940bb, #c1afff);
+	--action: #6544cc;
+	--good: light-dark(#116137, #79e5ac);
+	--critical: light-dark(#9a242f, #ffa5ac);
+	--series-1: light-dark(#6650c6, #ae99ff);
+	--series-2: light-dark(#bf451a, #ff9161);
+	--series-3: light-dark(#007c59, #55cf9f);
+	--series-4: light-dark(#926000, #efb445);
+	--series-5: light-dark(#ba2963, #f681b2);
+	--series-6: light-dark(#407421, #93c858);
+	--series-7: light-dark(#176bbb, #68bafa);
+	--series-8: light-dark(#b93238, #ff777e);
+	accent-color: var(--accent);
 	font-family: 'Archivo Variable', system-ui, sans-serif;
 	font-size: 15px;
 	line-height: 1.5;
@@ -54,7 +71,9 @@ h3 {
 	font-weight: 700;
 }
 h1 {
-	font-size: 2rem;
+	font-size: clamp(2rem, 3.5vw, 3rem);
+	letter-spacing: -0.04em;
+	overflow-wrap: anywhere;
 	font-stretch: 85%;
 }
 h2 {
@@ -66,7 +85,8 @@ h2 {
 }
 .panel {
 	background: var(--surface);
-	border-radius: 10px;
+	border-radius: 16px;
+	box-shadow: inset 0 0 0 1px var(--border);
 	padding: 18px 20px;
 	min-width: 0;
 }
@@ -122,6 +142,8 @@ button:disabled {
 }
 input,
 select {
+	min-width: 0;
+	max-width: 100%;
 	font: inherit;
 	background: var(--surface-2);
 	color: var(--ink);
@@ -143,8 +165,18 @@ label {
 .num {
 	font-variant-numeric: tabular-nums;
 }
+nav a,
+button,
+.button {
+	transition: background-color 150ms ease-out, color 150ms ease-out, transform 120ms ease-out;
+}
+@media (prefers-reduced-motion: no-preference) {
+	button:enabled:active, .button:active {
+		transform: scale(0.98);
+	}
+}
 @media (prefers-reduced-motion: reduce) {
-	* {
+	*, *::before, *::after {
 		transition: none !important;
 		animation: none !important;
 	}
